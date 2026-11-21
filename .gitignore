@@ -1,2 +1,6 @@
 *.test
 *.out
+
+# build output of the conformance dump
+tools/conformance/bin/
+tools/conformance/obj/

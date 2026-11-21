@@ -21,6 +21,7 @@ type Document struct {
 	nodes       []Node
 	customNames []string                // lower-case names of the tags not in Tag; Node.custom is an index + 1
 	css         atomic.Pointer[cssTree] // sibling links and positions, built by the first selector that needs them
+	hasPre      atomic.Int32            // 0 not looked up, 1 no <pre> in the page, 2 there is one (see hasPreTag)
 	url         string
 	base        *url.URL // url parsed once, for resolving relative links; nil when there is none
 }
@@ -139,19 +140,62 @@ func (n *Node) OuterHTML() string {
 	return strings.TrimSpace(n.doc.source[n.start : n.end+1])
 }
 
-// Text returns the visible text with entities decoded. With child tags: tags, comments and the content of
-// script, style, noscript, template, noframes, noembed removed, whitespace collapsed; without: the inner text as is (trimmed).
+// Text returns the visible text in one line with entities decoded, as jsoup's text(): tags, comments and the content of
+// script, style, noscript, template, noframes, noembed removed; <br>, block elements and table cells separate words
+// ("a<br>b": "a b"), inline tags do not ("a<b>b</b>": "ab"); whitespace, line breaks included, collapsed to one space
+// and trimmed. Inside <pre> whitespace is kept; script, style, textarea, title, ... are their content as written.
 func (n *Node) Text() string {
 	if n == nil {
 		return ""
 	}
 	body := n.Body()
+	leaf := !n.HasChildren()
 
-	// No child tags and no '<' at all: the body is the text, except in script, style, textarea, title, ...
-	if !n.HasChildren() && (strings.IndexByte(body, '<') < 0 || n.key >= 0 && rawTextEnds[n.key] != "") {
+	// script, style, textarea, title, ... without child tags: their content is text as written
+	if leaf && n.key >= 0 && rawTextEnds[n.key] != "" {
 		return decodeHTML(body, false)
 	}
-	return clearTags(body)
+	// no child tags, no '<' and no whitespace to collapse: the body is the text
+	plain := leaf && strings.IndexByte(body, '<') < 0
+	if plain && !needsCollapse(body) {
+		return decodeHTML(body, false)
+	}
+	// <pre> and what is in it keep their whitespace (looked up only when there is whitespace to keep)
+	inPre := n.inPre()
+	if plain && inPre {
+		return decodeHTML(body, false)
+	}
+	return clearTagsIn(body, inPre)
+}
+
+// inPre reports whether the tag is <pre>, <listing> or <plaintext>, or inside one.
+func (n *Node) inPre() bool {
+	if !n.doc.hasPreTag() {
+		return false
+	}
+	for t := n; t != nil; t = t.Parent() {
+		if t.key == int16(TagPre) || t.key == int16(TagListing) || t.key == int16(TagPlaintext) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasPreTag reports whether the page has a <pre>, <listing> or <plaintext>, looked up once: most pages have none,
+// and then Text() does not look for one around each tag.
+func (d *Document) hasPreTag() bool {
+	v := d.hasPre.Load()
+	if v == 0 {
+		v = 1
+		for i := range d.nodes {
+			if k := d.nodes[i].key; k == int16(TagPre) || k == int16(TagListing) || k == int16(TagPlaintext) {
+				v = 2
+				break
+			}
+		}
+		d.hasPre.Store(v)
+	}
+	return v == 2
 }
 
 // HasChildren reports whether another tag starts inside this one.

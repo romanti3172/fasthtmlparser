@@ -74,9 +74,89 @@ func invisibleContentEnd(tag string) string {
 	return end
 }
 
-// stripTags removes tags, comments and invisible content, collapses whitespace runs into one ' ' and trims.
-func stripTags(s string, dst []byte) []byte {
+// separatesWords reports whether the markup at s[i] ('<') is a tag that separates words in the one-line text, as in
+// jsoup's text(): <br>, a block element or a table cell, opening or closing (the line-break tags of TextLineBreaks).
+// Comments, declarations, inline and unknown tags do not.
+func separatesWords(s string, i int) bool {
+	start := i + 1
+	if start < len(s) && s[start] == '/' {
+		start++
+	}
+	end := start
+	for end < len(s) && (s[end] >= 'a' && s[end] <= 'z' || s[end] >= 'A' && s[end] <= 'Z' || s[end] >= '0' && s[end] <= '9') {
+		end++
+	}
+	if end == start {
+		return false
+	}
+	t, ok := lookupTag(s[start:end])
+	if !ok {
+		return false
+	}
+	k := lineBreakKinds[t]
+	return k == breakLine || k == breakParagraph || k == breakSpace
+}
+
+// preTag returns +1 for an opening <pre>, <listing> or <plaintext> at s[i], -1 for a closing one, 0 otherwise:
+// their text keeps its whitespace, as in jsoup.
+func preTag(s string, i int) int {
+	start, sign := i+1, 1
+	if start < len(s) && s[start] == '/' {
+		start, sign = start+1, -1
+	}
+	if start >= len(s) || s[start]|0x20 != 'p' && s[start]|0x20 != 'l' {
+		return 0
+	}
+	end := start
+	for end < len(s) && s[end]|0x20 >= 'a' && s[end]|0x20 <= 'z' {
+		end++
+	}
+	name := s[start:end]
+	if strings.EqualFold(name, "pre") || strings.EqualFold(name, "listing") || strings.EqualFold(name, "plaintext") {
+		return sign
+	}
+	return 0
+}
+
+// needsCollapse reports whether trimmed text has whitespace to collapse: a line break, tab or other space than ' ',
+// or two spaces in a row.
+func needsCollapse(s string) bool {
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c == ' ' {
+			if i+1 < len(s) {
+				if next, _ := spaceAt(s, i+1); next {
+					return true
+				}
+			}
+			i++
+			continue
+		}
+		if c < utf8.RuneSelf {
+			if isSpace(c) {
+				return true
+			}
+			i++
+			continue
+		}
+		space, size := spaceAt(s, i)
+		if space {
+			return true
+		}
+		i += size
+	}
+	return false
+}
+
+// stripTags removes tags, comments and invisible content, collapses whitespace runs into one ' ' and trims: the visible
+// text in one line, as jsoup's text(). <br>, block elements and table cells separate words ("a<br>b", a row of cells:
+// "a b"), inline tags do not ("a<b>b</b>": "ab"). Inside <pre> (inPre: the text itself is in one) whitespace is kept.
+func stripTags(s string, dst []byte, inPre bool) []byte {
 	prevSpace := true // left trim
+	preDepth := 0
+	if inPre {
+		preDepth = 1
+	}
 	for i := 0; i < len(s); {
 		c := s[i]
 		if c == '<' && isMarkupStart(s, i) {
@@ -84,8 +164,26 @@ func stripTags(s string, dst []byte) []byte {
 			if last < 0 {
 				break
 			}
+			if !inPre {
+				preDepth = max(0, preDepth+preTag(s, i))
+			}
+			// only after a word: next to whitespace the tag changes nothing (and costs no lookup)
+			if !prevSpace && separatesWords(s, i) {
+				dst = append(dst, ' ')
+				prevSpace = true
+			}
 			i = last + 1
 			continue
+		}
+		if preDepth > 0 {
+			if space, size := spaceAt(s, i); space {
+				if len(dst) > 0 { // as written, but not at the start
+					dst = append(dst, s[i:i+size]...)
+				}
+				prevSpace = true
+				i += size
+				continue
+			}
 		}
 		if c < utf8.RuneSelf {
 			if isSpace(c) {
@@ -112,18 +210,24 @@ func stripTags(s string, dst []byte) []byte {
 		}
 		i += size
 	}
-	// Right trim: whitespace is collapsed, so there is at most one trailing space.
-	if n := len(dst); n > 0 && dst[n-1] == ' ' {
-		dst = dst[:n-1]
+	// Right trim (inside <pre> there may be more than one trailing whitespace char).
+	for len(dst) > 0 {
+		r, size := utf8.DecodeLastRune(dst)
+		if !unicode.IsSpace(r) {
+			break
+		}
+		dst = dst[:len(dst)-size]
 	}
 	return dst
 }
 
-func clearTags(s string) string {
+func clearTags(s string) string { return clearTagsIn(s, false) }
+
+func clearTagsIn(s string, inPre bool) string {
 	if s == "" {
 		return ""
 	}
-	buf := stripTags(s, make([]byte, 0, len(s)))
+	buf := stripTags(s, make([]byte, 0, len(s)), inPre)
 	if len(buf) == 0 {
 		return ""
 	}
@@ -140,6 +244,10 @@ func (n *Node) isText(expected string) bool {
 	if value == "" || expected == "" {
 		return false
 	}
+	// <pre> keeps its whitespace in Text(), raw text is as written: compare with Text() itself (rare, the slow way)
+	if n.key >= 0 && rawTextEnds[n.key] != "" || n.doc.hasPreTag() && (indexFold(value, "<pre") >= 0 || n.inPre()) {
+		return n.Text() == expected
+	}
 	matched := 0
 	prevSpace := true     // left trim
 	pendingSpace := false // a collapsed space counts only if more text follows (right trim)
@@ -150,6 +258,11 @@ func (n *Node) isText(expected string) bool {
 			last := skipMarkup(value, i)
 			if last < 0 {
 				break
+			}
+			// <br>, blocks and cells separate words, as in Text()
+			if !prevSpace && separatesWords(value, i) {
+				pendingSpace = true
+				prevSpace = true
 			}
 			i = last + 1
 			continue
