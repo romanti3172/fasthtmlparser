@@ -448,6 +448,9 @@ func (c *xpathCompiler) parseLocationPath() xexpr {
 		steps = c.parseRelativeSteps(steps, true)
 	default:
 		if !canStartStep(c.peek(0)) {
+			if c.peek(0).kind == tEnd {
+				c.fail("unexpected end of the expression")
+			}
 			c.fail("unexpected " + c.describe(c.peek(0)))
 		}
 		steps = c.parseRelativeSteps(steps, false)
