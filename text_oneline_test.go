@@ -25,7 +25,7 @@ func TestTextIsOneLine(t *testing.T) {
 		{"x<pre>a\n  b</pre>y", "x a\n  b y"},
 	}
 	for _, c := range cases {
-		div := Parse("<div>"+c.html+"</div>").Find(By(TagDiv))
+		div := Parse("<div>" + c.html + "</div>").Find(By(TagDiv))
 		if got := div.Text(); got != c.text {
 			t.Errorf("%q: %q, want %q", c.html, got, c.text)
 		}
