@@ -18,3 +18,18 @@ Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with th
 - Conformance with the .NET version for these features (`conformance_features_test.go`) on 613 pages. The conformance
   tool in `tools/conformance` is the new canonical copy from z3l.FastHtmlParser, and `testdata/features` holds the
   .NET data of all features (Markdown, Sanitize, JSON-LD and Article too, for the next stages).
+- HTML to Markdown: `Document.Markdown()`, `Node.Markdown()`, `HTMLToMarkdown(html)` and their `MarkdownWith`
+  variants with `MarkdownOptions{NoLinks, NoImages}`. CommonMark with the GitHub tables, strikethrough and task lists:
+  headings, lists, links and images (absolute with the page URL, lazy images), tables with `colspan` / `rowspan`
+  (layout tables as blocks), code blocks with their language, quotes, emphasis; text escaped only where Markdown would
+  read it. One pass over the tags, linear time on any markup, one allocation (the result) for a page without links.
+  Byte for byte the output of the .NET version: 3,746 strings on 613 pages (`conformance_markdown_test.go`), the unit
+  and hardening tests of the .NET version, and the Markdown it saved for the test pages.
+- Benchmark of `Markdown()` against github.com/JohannesKaufmann/html-to-markdown v2 (`bench/markdown_bench_test.go`).
+
+### Fixed
+
+- `Href()`, `Src()` and the other resolved links keep a relative link as it is written, as `System.Uri` in the .NET
+  version does: net/url escaped the whole path anew when it had a space or a non-ASCII char (`/a b/c(d)` gave
+  `c%28d%29`, `a%2Fb` gave `a/b`), and a link with a control char, a lone `%` or a `:` in its first segment
+  (`java script:x`) was not resolved at all. `\` in the path becomes `/`, a lone `%` becomes `%25`.

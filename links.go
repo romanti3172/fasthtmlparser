@@ -66,12 +66,94 @@ func correctLink(raw, pageURL string, base *url.URL) string {
 	if base == nil || isAbsoluteLink(link) {
 		return link
 	}
-	ref, err := url.Parse(strings.TrimSpace(link))
+	escaped, controls := escapeRelativeLink(strings.TrimSpace(link))
+	ref, err := url.Parse(escaped)
 	if err != nil {
 		return link
 	}
-	return displayString(base.ResolveReference(ref))
+	resolved := displayString(base.ResolveReference(ref))
+	if controls {
+		resolved = unescapeControls(resolved)
+	}
+	return resolved
 }
+
+// escapeRelativeLink prepares a relative link for url.Parse so that the resolved URL keeps the link as it is
+// written, as System.Uri does: net/url escapes a whole path anew ("(" as "%28", "%2F" as "/") when the path has
+// a char it does not take as is, and it refuses control chars, a lone '%' and a ':' in the first segment.
+// So those chars are escaped here (displayString decodes them again), '%' without two hex digits becomes "%25",
+// '\' in the path becomes '/', and a first segment with ':' gets "./" before it. The authority of "//host/..."
+// is left alone. controls: control chars were escaped, to be decoded after the resolution (see unescapeControls).
+func escapeRelativeLink(link string) (escaped string, controls bool) {
+	start := 0
+	if strings.HasPrefix(link, "//") {
+		start = 2
+		for start < len(link) && link[start] != '/' && link[start] != '?' && link[start] != '#' {
+			start++
+		}
+	}
+
+	out := make([]byte, 0, len(link)+16)
+	if start == 0 && !strings.HasPrefix(link, "/") {
+		// "java script:x" is a path, not a scheme
+		first := link
+		if end := strings.IndexAny(link, "/?#"); end >= 0 {
+			first = link[:end]
+		}
+		if strings.IndexByte(first, ':') >= 0 {
+			out = append(out, "./"...)
+		}
+	}
+	out = append(out, link[:start]...)
+
+	inPath := true
+	for i := start; i < len(link); i++ {
+		c := link[i]
+		switch {
+		case c == '?' || c == '#':
+			inPath = false
+			out = append(out, c)
+		case c == '\\' && inPath:
+			out = append(out, '/')
+		case c == '%':
+			if i+2 < len(link) && isHex(link[i+1]) && isHex(link[i+2]) {
+				out = append(out, c)
+			} else {
+				out = append(out, "%25"...)
+			}
+		case c < 0x20 || c == 0x7F:
+			// lower-case hex, decoded again by unescapeControls
+			out = append(out, '%', "0123456789abcdef"[c>>4], "0123456789abcdef"[c&15])
+			controls = true
+		case c == ' ' || c == '"' || c == '<' || c == '>' || c == '\\' || c == '^' || c == '`' ||
+			c == '{' || c == '|' || c == '}' || c >= 0x80:
+			out = append(out, '%', "0123456789ABCDEF"[c>>4], "0123456789ABCDEF"[c&15])
+		default:
+			out = append(out, c)
+		}
+	}
+	return string(out), controls
+}
+
+// unescapeControls decodes the escapes of control chars that escapeRelativeLink wrote (lower-case hex, so that
+// "%0A" written in the link stays): System.Uri keeps such chars as they are.
+func unescapeControls(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) && (s[i+1] == '0' || s[i+1] == '1' || s[i+1] == '7') && isLowerHex(s[i+2]) {
+			v := unhex(s[i+1])<<4 | unhex(s[i+2])
+			if v < 0x20 || v == 0x7F {
+				b.WriteByte(v)
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func isLowerHex(c byte) bool { return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' }
 
 // displayString writes a resolved URL as the .NET version does (System.Uri.ToString): the scheme and host in lower
 // case, no default port, an empty path as "/", and percent-escapes decoded except those of the characters that
