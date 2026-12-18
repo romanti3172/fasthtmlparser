@@ -62,6 +62,74 @@ func (n *Node) Attrs(f func(name, rawValue string) bool) {
 	}
 }
 
+// Attribute is an attribute of a tag, as Attributes returns it: the name in lower case and the value decoded,
+// as a browser reads them.
+type Attribute struct {
+	// Name is the name in lower case (DATA-ID → data-id).
+	Name string
+	// Value is the value with character references decoded (title="It&#39;s" → It's), as Attr returns it;
+	// "" for an attribute without a value (<input disabled>).
+	Value string
+
+	doc        *Document
+	valueStart int32 // -1: no value
+	valueLen   int32
+}
+
+// Body returns the value exactly as written in the source, as AttrRaw returns it.
+func (a Attribute) Body() string {
+	if !a.HasValue() {
+		return ""
+	}
+	return a.doc.source[a.valueStart : a.valueStart+a.valueLen]
+}
+
+// HasValue reports whether the attribute has a value: false for <input disabled>, true for disabled="".
+func (a Attribute) HasValue() bool { return a.doc != nil && a.valueStart >= 0 }
+
+// String returns name="value", or the name alone for an attribute without a value.
+func (a Attribute) String() string {
+	if a.HasValue() {
+		return a.Name + `="` + a.Value + `"`
+	}
+	return a.Name
+}
+
+// Attributes returns all attributes of the tag in source order, as a browser reads them: names in lower case,
+// values decoded, and of attributes with the same name only the first one (<a id=1 ID=2> has one id, "1").
+// Nil for a nil tag, a comment, a doctype or an XML declaration. Attrs gives the names and values as written.
+func (n *Node) Attributes() []Attribute {
+	if n == nil || !isElement(n) {
+		return nil
+	}
+	var list []Attribute
+	s := attributeScanner(n)
+next:
+	for {
+		nameStart, nameLen, valueStart, valueLen, ok := s.next()
+		if !ok {
+			return list
+		}
+		name := s.src[nameStart : nameStart+nameLen]
+		for _, a := range list {
+			if strings.EqualFold(name, a.Name) {
+				continue next
+			}
+		}
+		raw := ""
+		if valueStart >= 0 {
+			raw = s.src[valueStart : valueStart+valueLen]
+		}
+		if list == nil {
+			list = make([]Attribute, 0, 4)
+		}
+		list = append(list, Attribute{
+			Name: strings.ToLower(name), Value: decodeHTML(raw, true),
+			doc: n.doc, valueStart: int32(valueStart), valueLen: int32(valueLen),
+		})
+	}
+}
+
 // attrRaw returns the raw value of the first attribute with the given name, as a browser reads the tag:
 // quoted or unquoted (href=/p?a=1), "" for an attribute without a value or a missing one.
 func (n *Node) attrRaw(attribute string) string {
