@@ -212,6 +212,17 @@ Books: 20 × title, price, rating; quotes: 10 × text, author, tags.
 | quotes, `Find` / goquery | 41 μs | 336 μs | 8.1x | 10.2 KB | 109 KB | 58 | 2,921 |
 | quotes, CSS / goquery | 45 μs | 333 μs | 7.5x | 11.1 KB | 109 KB | 109 | 2,921 |
 
+HTML to Markdown (`bench/markdown_bench_test.go`): parse and convert a page with absolute links, against
+[html-to-markdown v2](https://github.com/JohannesKaufmann/html-to-markdown) (v2.5.2), the most used HTML → Markdown
+library of Go. Medians of 5 runs.
+
+| Page | fasthtmlparser | html-to-markdown | Ratio | Memory fasthtmlparser | html-to-markdown | Allocs fasthtmlparser | html-to-markdown |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| quotes, 11 KB | 89 μs | 1,004 μs | 11.3x | 12.4 KB | 315 KB | 22 | 5,951 |
+| laptops, 38 KB | 192 μs | 2,311 μs | 12.0x | 27.0 KB | 726 KB | 22 | 14,923 |
+| books, 51 KB | 262 μs | 3,665 μs | 14.0x | 41.9 KB | 1.13 MB | 29 | 16,774 |
+| books x10, 510 KB | 2.52 ms | 32.4 ms | 12.9x | 459 KB | 11.6 MB | 130 | 166,782 |
+
 The XPath engine builds node-sets per step; that is where its allocations come from, and the first thing to optimize.
 
 ## Layout
