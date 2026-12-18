@@ -7,8 +7,8 @@
 Go port of [z3l.FastHtmlParser](https://github.com/romanti3172/z3l.FastHtmlParser): a fast, low-allocation
 HTML / XML parser for scraping. Ported so far: the parser, attributes (`Attributes()` too), HTML5 entities, visible text
 and text with line breaks, `Find` / `FindAll`, navigation, links, **XPath 1.0**, **CSS selectors**, the one-call shortcuts
-**forms** (`Form()`, `Forms()`, the fields a browser submits) and **HTML to Markdown** (`Markdown()`). Sanitize, JSON-LD
-and `Article()` of the .NET version are not ported yet.
+**forms** (`Form()`, `Forms()`, the fields a browser submits), **HTML to Markdown** (`Markdown()`), the **HTML
+sanitizer** (`Sanitize()`) and **structured data** (`JSONLD()`). `Article()` of the .NET version is not ported yet.
 Parsing from a pooled `char[]` buffer and `Dispose` of the .NET version have no Go counterpart, and need none:
 `Parse` works on the string it is given without copying it, and every value it returns (`Text`, `Attr`, `Body`, ...)
 is a substring of it, so a buffer must not be reused while they are in use; the garbage collector frees the rest.
@@ -193,6 +193,47 @@ comment := fasthtmlparser.SanitizeHTMLWith(html, options)
 One pass over the tags as the parser recorded them: the time grows linearly with the page on any markup (100,000 nested
 divs, unclosed paragraphs, list items and cells are tested).
 
+## Structured data (JSON-LD)
+
+`JSONLD()` reads the `<script type="application/ld+json">` blocks of a page: the products, offers, breadcrumbs,
+articles and organizations it describes for search engines. The items are those of the .NET version, getter for getter.
+
+```go
+data := fasthtmlparser.ParseWithURL(html, "https://shop.example.com/p/1").JSONLD()
+// or fasthtmlparser.ReadJSONLD(html, "https://shop.example.com/p/1")
+
+if product := data.Find("Product"); product != nil { // at the top, in "@graph" or inside another item
+	offer := product.GetItem("offers")
+	price, _ := offer.GetDecimal("price")              // "1990.50" from 1990.50, "1990.50" or "1 990,50"
+	fmt.Println(product.GetString("name"), price, offer.GetString("priceCurrency"))
+	fmt.Println(product.GetURL("image"))               // absolute with the page URL, from a string or an ImageObject
+}
+for _, crumb := range data.Find("BreadcrumbList").GetItems("itemListElement") { // nil-safe
+	fmt.Println(crumb.GetString("name"), crumb.GetURL("item"))
+}
+```
+
+- `Items` are the items at the top of the blocks (arrays and `"@graph"` opened); `Find` / `FindAll` find a type at any
+  depth (compared without the schema.org prefix and the case), `FindByID` and `GetItem(s)` follow `{"@id"}` references.
+- Each `StructuredItem` has `Types` (schema.org prefixes stripped), `ID`, `Source`, `Position` (the byte offset of its
+  `<script`), `Value` and the getters, which take the different ways sites write one thing: `GetString` (strings
+  trimmed, `&amp;` decoded, numbers as written, the first of an array, the `"@value"` of a value object),
+  `GetStrings`, `GetDecimal` (a JSON number or a string such as `"1 990,50"` or `"1,990.50"`, written as .NET writes
+  its `decimal`: the scale kept, no exponent; `GetFloat` gives a `float64`), `GetURL` / `GetURLs` (a string, or the
+  `url`, `contentUrl` or `@id` of an item, made absolute as `System.Uri` does), `GetItem` / `GetItems`, `Has`, `Is`.
+  A missing value is `""` / `false` / nil where .NET returns null.
+- `Value` is a `*JSONValue`: the item as the page wrote it, properties in order (a repeated one kept twice, the getters
+  read the last one), numbers as their text. `Get(name)` reads a property; `json.Marshal` and `String()` write it.
+- A block that is not JSON is read again with the usual mistakes put right (raw line breaks and bad escapes in strings,
+  trailing commas, comments, CDATA, `<!-- -->`, several objects in one block, a block escaped as HTML); what still
+  fails is in `Errors` (position and message); nothing panics.
+- The JSON reader is the port's own (`jsonvalue.go`, no dependency): it accepts exactly what System.Text.Json accepts
+  with the options of the .NET version (comments anywhere but before a `:`, trailing commas, 64 levels, several values
+  one after another; no NaN, single quotes, leading zeros or bad escapes). `encoding/json` can neither skip comments
+  nor keep the order and the repeats of the properties.
+- The items have the form of JSON-LD whatever the source (`SourceJSONLD`): microdata and Open Graph will come as calls
+  of their own.
+
 ## Same results as the .NET version
 
 The conformance tests compare the Go port with z3l.FastHtmlParser 1.4.1 (.NET) on 121 pages: the test fixtures,
@@ -224,6 +265,13 @@ cut off, and copies saved with CR LF and with a lone CR.
   each page: 3,099 strings on the 613 pages, byte for byte. `sanitize_test.go` holds the unit tests (the XSS vectors),
   the hardening tests of the .NET version and a check of random broken markup: only allowed tags and attributes,
   no script URL, and a second pass changes nothing.
+- `conformance_jsonld_test.go`: `JSONLD()` of every page: the items with their types, id, position and value (compared as
+  JSON in order, numbers as text), what every getter gives for every property of every item, the positions of the
+  blocks that could not be read, `FindAll` for every type and `FindByID` for every id: 60 items, 8 broken blocks and
+  102 finds on the 613 pages, all identical. `jsonld_test.go` holds the unit and hardening tests of the .NET version.
+  Beyond these, the reader, the getters and `decimal` parsing were compared with .NET 10 on 50,000 random broken blocks,
+  170,000 random numbers and nine real pages (BBC, Guardian, Nike, New York Times, Wikipedia...): no difference but
+  two that are documented below.
 
 All pass, with one documented exception (`knownDifferences`): on the page nested 600 levels deep, where the .NET result
 depends on the order of an unstable sort.
@@ -231,7 +279,10 @@ depends on the order of an unstable sort.
 Two intended differences: `TextLineBreaks` joins lines with `"\n"` on every OS (the .NET version uses
 `Environment.NewLine`, "\r\n" on Windows; the conformance data is compared with "\n"), and a missing value is `""`
 where the .NET version returns null. Links resolved against the page are written as .NET's `System.Uri` writes them
-(host in lower case, no default port, readable escapes); absolute links are returned as written, as in .NET.
+(host in lower case, no default port, readable escapes); absolute links are returned as written, as in .NET. JSON-LD: a
+lone surrogate written as an escape (`"\ud800"`) is read as U+FFFD, where `JsonLd()` of the .NET version throws
+`InvalidOperationException`; an IPv4 address in short form (`//1.2.3/`) is not expanded as `System.Uri` does
+(`1.2.0.3`). `GetDecimal` returns the text of the number, since Go has no decimal type.
 
 The expected output in `testdata/conformance/expected` is produced by `tools/conformance`: a small .NET program that
 references the z3l.FastHtmlParser package; `make_inputs.py` and `make_queries.py` build the pages and the queries,
@@ -295,6 +346,8 @@ The XPath engine builds node-sets per step; that is where its allocations come f
 - `forms.go`: `Form`, `Forms`, the fields a form submits
 - `markdown.go`, `markdown_output.go`, `markdown_tables.go`: HTML to Markdown (port of `Core/Markdown`)
 - `sanitize.go`, `sanitize_options.go`: the HTML sanitizer and its options (port of `Core/Sanitizer`, `SanitizeOptions.cs`)
+- `jsonld.go`, `jsonld_reader.go`, `jsonld_decimal.go`: structured data (port of `StructuredData.cs`, `StructuredItem.cs`,
+  `Core/JsonLd`, and .NET's `decimal` parsing); `jsonvalue.go`: `JSONValue` and the JSON reader
 - `css.go`: CSS selectors; `xpath.go`, `xpath_compile.go`: XPath 1.0
 - `shortcuts.go`, `shortcuts_gen.go`: the one-call shortcuts, generated by `go generate` (`internal/genshortcuts`)
 - `names_gen.go`, `attributes_gen.go`, `entities_gen.go`: generated from the C# sources by
