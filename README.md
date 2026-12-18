@@ -394,6 +394,22 @@ are not in the repository (`JSONLD_PAGES=<dir>` adds them). Medians of 5 runs.
 | Wikipedia, 1.0 MB | 3,244 μs | 41,854 μs | 12.9x | 413 KB | 5,601 KB | 33 | 139,747 |
 | The Guardian, 1.1 MB | 358 μs | 10,921 μs | 30.5x | 53 KB | 3,919 KB | 27 | 21,558 |
 
+Article (`bench/article_bench_test.go`): from the HTML string to the title and the text of the article, against
+go-shiori/go-readability (Readability.js on x/net/html), on the test pages of Mozilla Readability used by the .NET
+benchmarks (`FHP_READABILITY_PAGES=<dir>`) and two pages of the repository. Medians of 5 runs.
+
+| Page | fasthtmlparser | go-readability | Ratio | Memory fasthtmlparser | go-readability | Allocs fasthtmlparser | go-readability |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| laptops, 38 KB | 496 μs | 10,311 μs | 20.8x | 125 KB | 5,589 KB | 221 | 40,205 |
+| books, 51 KB | 1,885 μs | 20,175 μs | 10.7x | 685 KB | 18,896 KB | 1,868 | 50,738 |
+| Ars Technica, 56 KB | 552 μs | 4,713 μs | 8.5x | 156 KB | 2,732 KB | 110 | 12,122 |
+| Medium, 120 KB | 1,438 μs | 16,591 μs | 11.5x | 358 KB | 20,294 KB | 685 | 18,693 |
+| Wikipedia, 244 KB | 5,045 μs | 24,384 μs | 4.8x | 1,755 KB | 14,765 KB | 4,877 | 83,758 |
+| New York Times, 309 KB | 2,613 μs | 15,795 μs | 6.0x | 642 KB | 8,361 KB | 2,362 | 61,194 |
+| The Guardian, 1.1 MB | 1,847 μs | 28,739 μs | 15.6x | 438 KB | 14,988 KB | 468 | 36,443 |
+
+Text quality on the 130 pages (`TestArticleQuality`, mean word F1 against Readability.js): 0.990 and 0.993.
+
 The XPath engine builds node-sets per step; that is where its allocations come from, and the first thing to optimize.
 
 ## Layout
