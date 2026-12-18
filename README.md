@@ -7,8 +7,8 @@
 Go port of [z3l.FastHtmlParser](https://github.com/romanti3172/z3l.FastHtmlParser): a fast, low-allocation
 HTML / XML parser for scraping. Ported so far: the parser, attributes (`Attributes()` too), HTML5 entities, visible text
 and text with line breaks, `Find` / `FindAll`, navigation, links, **XPath 1.0**, **CSS selectors**, the one-call shortcuts
-and **forms** (`Form()`, `Forms()`, the fields a browser submits). Markdown, Sanitize, JSON-LD and `Article()` of the
-.NET version are not ported yet.
+**forms** (`Form()`, `Forms()`, the fields a browser submits) and **HTML to Markdown** (`Markdown()`). Sanitize, JSON-LD
+and `Article()` of the .NET version are not ported yet.
 Parsing from a pooled `char[]` buffer and `Dispose` of the .NET version have no Go counterpart, and need none:
 `Parse` works on the string it is given without copying it, and every value it returns (`Text`, `Attr`, `Body`, ...)
 is a substring of it, so a buffer must not be reused while they are in use; the garbage collector frees the rest.
@@ -108,6 +108,45 @@ enabled one, an option without `value` sends its text, a `textarea` its text, co
 `form="id"` belong to it, and submit buttons are sent only as the submitter. File inputs are left out.
 `Controls()` lists the controls of the form.
 
+## HTML to Markdown
+
+`Markdown()` turns a page or one tag into Markdown (CommonMark with the GitHub tables, strikethrough and task lists):
+headings, paragraphs, lists, links, images, tables, code blocks, quotes and emphasis. The output is the one of the .NET
+version, byte for byte.
+
+```go
+doc := fasthtmlparser.ParseWithURL(page, "https://example.com/post/1")
+
+doc.Markdown()                                                   // the whole page
+doc.Find(fasthtmlparser.By(fasthtmlparser.TagArticle)).Markdown() // one part of it
+doc.CSSFirst("table.specs").Markdown()                           // "| Name | Value |\n| --- | --- |\n| ..."
+
+// less to read for a language model: links as their text, no images
+doc.Find(fasthtmlparser.By(fasthtmlparser.TagMain)).MarkdownWith(fasthtmlparser.MarkdownOptions{NoLinks: true, NoImages: true})
+
+fasthtmlparser.HTMLToMarkdown(html) // without a page URL: links stay as written
+```
+
+- Only what a browser shows is text: `head`, `script`, `style`, `noscript`, `template`, comments, `svg` and form
+  controls are left out.
+- Whitespace is collapsed as a browser collapses it; lines end with LF, and the result has no line break at its start or
+  end.
+- Text is escaped only where Markdown would read it as its own: `snake_case`, `2 * 3` and `[1]` stay as they are,
+  `*text*` or a line that starts with `#` or `1.` get a backslash. Where `**` next to punctuation would not count as
+  emphasis, an empty comment `<!---->` is put next to it.
+- Links and images are absolute when the document has a page URL, as `Href()` and `Src()` give them; a link without an
+  address, with `#` or with a script is written as its text. Lazy images (`data-src`, `data-lazy-src`, `data-original`)
+  are written with their real address, a file packed into the page (`data:`) is left out.
+- A table of data is written as a table (`colspan` and `rowspan` as empty cells, an empty heading row when it has none);
+  a table used for the layout of a page (a single column, a table inside, `role="presentation"`) as the blocks in its
+  cells. `<pre>` gives a fenced code block with the language of `class="language-…"`.
+- A tag gives itself with its content: a heading `## Title`, a link `[text](address)`, a `<td>` its text. A nil tag or
+  document gives `""`, and so does a page with nothing shown.
+
+The conversion reads the tags as the parser recorded them, in one pass, and makes no object per tag: one allocation,
+the result. Its time grows linearly with the page on any markup (100,000 nested lists or quotes, unclosed tags, tables
+with huge `colspan` / `rowspan` are tested); lists and quotes are indented at most 64 chars deep.
+
 ## Same results as the .NET version
 
 The conformance tests compare the Go port with z3l.FastHtmlParser 1.4.1 (.NET) on 121 pages: the test fixtures,
@@ -125,6 +164,11 @@ cut off, and copies saved with CR LF and with a lone CR.
   queries that compile are run on every page, on the document and from three tags of the page, and every CSS selector is
   also matched against every tag. Selected tags and values must be identical.
 
+- `conformance_markdown_test.go`: `Markdown()` of every page (with links and images, without both, without images),
+  `HTMLToMarkdown()` of its source without a page URL, and `Markdown()` of up to six blocks of each page with and without
+  links: 3,746 strings on the 613 pages, byte for byte. `markdown_cases_test.go` and `markdown_test.go` hold the unit and
+  hardening tests of the .NET version, and the test pages give the Markdown the .NET version saved next to them
+  (`testdata/*/*.md`).
 - `conformance_features_test.go`: `Attributes()` of every tag, and every form (action, method, enctype, controls, the
   fields with no submitter and with each control as the submitter) and the form of every tag, on the 121 pages above
   and on 492 pages made from the HTML of the .NET feature tests; compared with z3l.FastHtmlParser's current sources
@@ -168,6 +212,17 @@ Books: 20 × title, price, rating; quotes: 10 × text, author, tags.
 | quotes, `Find` / goquery | 41 μs | 336 μs | 8.1x | 10.2 KB | 109 KB | 58 | 2,921 |
 | quotes, CSS / goquery | 45 μs | 333 μs | 7.5x | 11.1 KB | 109 KB | 109 | 2,921 |
 
+HTML to Markdown (`bench/markdown_bench_test.go`): parse and convert a page with absolute links, against
+[html-to-markdown v2](https://github.com/JohannesKaufmann/html-to-markdown) (v2.5.2), the most used HTML → Markdown
+library of Go. Medians of 5 runs.
+
+| Page | fasthtmlparser | html-to-markdown | Ratio | Memory fasthtmlparser | html-to-markdown | Allocs fasthtmlparser | html-to-markdown |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| quotes, 11 KB | 89 μs | 1,004 μs | 11.3x | 12.4 KB | 315 KB | 22 | 5,951 |
+| laptops, 38 KB | 192 μs | 2,311 μs | 12.0x | 27.0 KB | 726 KB | 22 | 14,923 |
+| books, 51 KB | 262 μs | 3,665 μs | 14.0x | 41.9 KB | 1.13 MB | 29 | 16,774 |
+| books x10, 510 KB | 2.52 ms | 32.4 ms | 12.9x | 459 KB | 11.6 MB | 130 | 166,782 |
+
 The XPath engine builds node-sets per step; that is where its allocations come from, and the first thing to optimize.
 
 ## Layout
@@ -176,6 +231,7 @@ The XPath engine builds node-sets per step; that is where its allocations come f
 - `attr.go`, `decode.go`, `text.go`, `textlines.go`: attributes, character references, visible text, text with line breaks
 - `document.go`: `Document`, `Node`, `Query`, search and navigation; `links.go`: href / src, mailto:, tel:
 - `forms.go`: `Form`, `Forms`, the fields a form submits
+- `markdown.go`, `markdown_output.go`, `markdown_tables.go`: HTML to Markdown (port of `Core/Markdown`)
 - `css.go`: CSS selectors; `xpath.go`, `xpath_compile.go`: XPath 1.0
 - `shortcuts.go`, `shortcuts_gen.go`: the one-call shortcuts, generated by `go generate` (`internal/genshortcuts`)
 - `names_gen.go`, `attributes_gen.go`, `entities_gen.go`: generated from the C# sources by

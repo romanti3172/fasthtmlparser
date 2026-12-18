@@ -23,7 +23,8 @@ type Document struct {
 	css         atomic.Pointer[cssTree] // sibling links and positions, built by the first selector that needs them
 	hasPre      atomic.Int32            // 0 not looked up, 1 no <pre> in the page, 2 there is one (see hasPreTag)
 	url         string
-	base        *url.URL // url parsed once, for resolving relative links; nil when there is none
+	base        *url.URL                     // url parsed once, for resolving relative links; nil when there is none
+	prefixes    atomic.Pointer[pagePrefixes] // made by the first Markdown with links, see pagePrefixesOf
 }
 
 // Node is one tag of a document. Positions are byte offsets into the document source.
