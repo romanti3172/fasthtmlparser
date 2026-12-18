@@ -5,8 +5,10 @@
 **Website:** [fasthtmlparser.com](https://fasthtmlparser.com): try the parser on any page, documentation and every language.
 
 Go port of [z3l.FastHtmlParser](https://github.com/romanti3172/z3l.FastHtmlParser): a fast, low-allocation
-HTML / XML parser for scraping. The whole API is ported: the parser, attributes, HTML5 entities, visible text and text
-with line breaks, `Find` / `FindAll`, navigation, links, **XPath 1.0**, **CSS selectors** and the one-call shortcuts.
+HTML / XML parser for scraping. Ported so far: the parser, attributes (`Attributes()` too), HTML5 entities, visible text
+and text with line breaks, `Find` / `FindAll`, navigation, links, **XPath 1.0**, **CSS selectors**, the one-call shortcuts
+and **forms** (`Form()`, `Forms()`, the fields a browser submits). Markdown, Sanitize, JSON-LD and `Article()` of the
+.NET version are not ported yet.
 Parsing from a pooled `char[]` buffer and `Dispose` of the .NET version have no Go counterpart, and need none:
 `Parse` works on the string it is given without copying it, and every value it returns (`Text`, `Attr`, `Body`, ...)
 is a substring of it, so a buffer must not be reused while they are in use; the garbage collector frees the rest.
@@ -56,6 +58,8 @@ tag.Attr(fasthtmlparser.AttrDataSrc) // decoded value; AttrRaw: as written
 tag.Href()           // absolute URL, resolved against the page URL; Src() for src
 tag.HrefMailTo()     // the address of a mailto: link; HrefTelephone() for tel:
 tag.Source()         // the opening tag without '<' and '>'
+for _, a := range tag.Attributes() { // every attribute in source order: a.Name (lower case), a.Value (decoded), a.Body()
+}
 
 // navigation
 tag.Parent(); tag.Children(); tag.NextSibling(); tag.PreviousSibling(); tag.Next(); tag.Previous()
@@ -79,6 +83,31 @@ selector lists, `:first-child`, `:last-child`, `:only-child`, `:*-of-type`, `:nt
 XPath 1.0 functions, plus `ends-with()`, `lower-case()`, `upper-case()`. HTML rules apply: names are case-insensitive,
 the string-value of an element is its visible text, attribute values and text are decoded.
 
+## Forms
+
+`Form()` gives the form of a tag (the `<form>` itself or the form a control belongs to), `Forms()` all forms of the page.
+`Fields(submitter)` returns what a browser sends when the form is submitted, in document order.
+
+```go
+form := doc.Find(fasthtmlparser.By(fasthtmlparser.TagForm).ID("form1")).Form()
+
+form.Action()     // absolute URL
+form.Method()     // "get" / "post"
+form.Fields(nil)  // [{__VIEWSTATE ...} {__EVENTVALIDATION ...} {txtSearch phone}]
+
+// an ASP.NET postback: send the clicked button too
+button := doc.Find(fasthtmlparser.By(fasthtmlparser.TagInput).Attr("name", "btnSearch"))
+fields := form.Fields(button)
+http.Post(form.Action(), "application/x-www-form-urlencoded", strings.NewReader(fields.Encode())) // in document order
+fields.Values()   // as url.Values
+```
+
+As in a browser: controls without a name and disabled ones (also inside `<fieldset disabled>`) are left out, a checkbox
+or radio button is sent only when checked (with its value or `on`), a `select` sends its selected option or the first
+enabled one, an option without `value` sends its text, a `textarea` its text, controls outside the form with
+`form="id"` belong to it, and submit buttons are sent only as the submitter. File inputs are left out.
+`Controls()` lists the controls of the form.
+
 ## Same results as the .NET version
 
 The conformance tests compare the Go port with z3l.FastHtmlParser 1.4.1 (.NET) on 121 pages: the test fixtures,
@@ -96,6 +125,11 @@ cut off, and copies saved with CR LF and with a lone CR.
   queries that compile are run on every page, on the document and from three tags of the page, and every CSS selector is
   also matched against every tag. Selected tags and values must be identical.
 
+- `conformance_features_test.go`: `Attributes()` of every tag, and every form (action, method, enctype, controls, the
+  fields with no submitter and with each control as the submitter) and the form of every tag, on the 121 pages above
+  and on 492 pages made from the HTML of the .NET feature tests; compared with z3l.FastHtmlParser's current sources
+  (`testdata/features`, which also holds the data of the features not ported yet).
+
 All pass, with one documented exception (`knownDifferences`): on the page nested 600 levels deep, where the .NET result
 depends on the order of an unstable sort.
 
@@ -105,7 +139,8 @@ where the .NET version returns null. Links resolved against the page are written
 (host in lower case, no default port, readable escapes); absolute links are returned as written, as in .NET.
 
 The expected output in `testdata/conformance/expected` is produced by `tools/conformance`: a small .NET program that
-references the z3l.FastHtmlParser package; `make_inputs.py` and `make_queries.py` build the pages and the queries.
+references the z3l.FastHtmlParser package; `make_inputs.py` and `make_queries.py` build the pages and the queries,
+`make_feature_inputs.py` the feature pages (see `tools/conformance/README.md`).
 
 ## Benchmarks
 
@@ -140,6 +175,7 @@ The XPath engine builds node-sets per step; that is where its allocations come f
 - `parse.go`: the scanner and the HTML5 optional-end-tag rules (port of `ParsingCore.cs`)
 - `attr.go`, `decode.go`, `text.go`, `textlines.go`: attributes, character references, visible text, text with line breaks
 - `document.go`: `Document`, `Node`, `Query`, search and navigation; `links.go`: href / src, mailto:, tel:
+- `forms.go`: `Form`, `Forms`, the fields a form submits
 - `css.go`: CSS selectors; `xpath.go`, `xpath_compile.go`: XPath 1.0
 - `shortcuts.go`, `shortcuts_gen.go`: the one-call shortcuts, generated by `go generate` (`internal/genshortcuts`)
 - `names_gen.go`, `attributes_gen.go`, `entities_gen.go`: generated from the C# sources by
