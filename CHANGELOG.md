@@ -36,6 +36,16 @@ Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with th
   the output of the .NET version: 3,099 strings on 613 pages (`conformance_sanitize_test.go`), plus the unit, hardening
   and random-markup tests of the .NET version (`sanitize_test.go`).
 - Benchmark of `Sanitize()` against github.com/microcosm-cc/bluemonday (UGCPolicy) (`bench/sanitize_bench_test.go`).
+- Structured data: `Document.JSONLD()` and `ReadJSONLD(html, pageURL)` read the `<script type="application/ld+json">`
+  blocks of a page into `StructuredData` (`Items`, `Errors`, `Find`, `FindAll`, `FindByID`) of `StructuredItem`s
+  (`Types` without the schema.org prefixes, `ID`, `Source`, `Position`, `Value`, and the getters `GetString`,
+  `GetStrings`, `GetDecimal`, `GetFloat`, `GetURL`, `GetURLs`, `GetItem`, `GetItems` that follow `{"@id"}` references,
+  `Has`, `Is`). Arrays and `"@graph"` are opened; a broken block is read again with the usual mistakes put right (raw
+  line breaks and bad escapes in strings, comments, trailing commas, CDATA, several objects, a block escaped as HTML).
+  `JSONValue` keeps the JSON as written: property order, repeated properties, numbers as text. Its reader accepts what
+  System.Text.Json accepts with the options of the .NET version. Identical to the .NET version on the conformance data
+  (`conformance_jsonld_test.go`: every getter of every property), plus the unit and hardening tests of the .NET version.
+- Benchmark of `JSONLD()` against goquery + encoding/json (`bench/jsonld_bench_test.go`).
 
 ### Fixed
 
@@ -45,3 +55,6 @@ Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with th
   (`java script:x`) was not resolved at all. `\` in the path becomes `/`, a lone `%` becomes `%25`.
 - The link `#` resolved to the page with the page's own fragment (`page#top`); it is now `page#`, as in .NET: the
   fragment is always the link's, an empty one included (`a#` gives `.../a#`).
+- Resolved links as `System.Uri` writes them in three more cases, found by comparing JSON-LD addresses with .NET:
+  the dot segments are removed as RFC 3986 says (`a/..//x` keeps its `//`; net/url dropped it), a second `#` in the
+  fragment stays a `#` (not `%23`), `U+FFFD` stays escaped (`%EF%BF%BD`), and an IPv6 host keeps its brackets.

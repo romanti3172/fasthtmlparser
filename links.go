@@ -1,6 +1,7 @@
 package fasthtmlparser
 
 import (
+	"bytes"
 	"net/url"
 	"strings"
 	"unicode/utf8"
@@ -84,6 +85,22 @@ func resolveLink(link string, base *url.URL) (string, bool) {
 	// ("#", "") and drops an empty one; System.Uri writes "page#" for "#".
 	u := base.ResolveReference(ref)
 	u.Fragment, u.RawFragment = ref.Fragment, ref.RawFragment
+	if ref.Scheme == "" && ref.Host == "" && ref.Opaque == "" && ref.EscapedPath() != "" {
+		// the dot segments removed as RFC 3986 5.2.4 does, as System.Uri does: net/url also drops the empty
+		// segments that follow "..", so "a/..//x" would lose its "//"
+		p := ref.EscapedPath()
+		if p[0] != '/' {
+			dir := base.EscapedPath()
+			if dir == "" && base.Host != "" {
+				dir = "/"
+			}
+			p = dir[:strings.LastIndexByte(dir, '/')+1] + p
+		}
+		p = removeDotSegments(p)
+		if unescaped, err := url.PathUnescape(p); err == nil {
+			u.Path, u.RawPath = unescaped, p
+		}
+	}
 	resolved := displayString(u)
 	if ref.Fragment == "" && strings.HasSuffix(escaped, "#") {
 		resolved += "#"
@@ -92,6 +109,42 @@ func resolveLink(link string, base *url.URL) (string, bool) {
 		resolved = unescapeControls(resolved)
 	}
 	return resolved, true
+}
+
+// removeDotSegments is remove_dot_segments of RFC 3986 (5.2.4).
+func removeDotSegments(in string) string {
+	out := make([]byte, 0, len(in))
+	for in != "" {
+		switch {
+		case strings.HasPrefix(in, "../"):
+			in = in[3:]
+		case strings.HasPrefix(in, "./"):
+			in = in[2:]
+		case strings.HasPrefix(in, "/./"):
+			in = in[2:]
+		case in == "/.":
+			in = "/"
+		case strings.HasPrefix(in, "/../"), in == "/..":
+			in = "/" + in[min(4, len(in)):]
+			if i := bytes.LastIndexByte(out, '/'); i >= 0 {
+				out = out[:i]
+			} else {
+				out = out[:0]
+			}
+		case in == "." || in == "..":
+			in = ""
+		default:
+			i := strings.IndexByte(in[1:], '/')
+			if i < 0 {
+				out = append(out, in...)
+				in = ""
+			} else {
+				out = append(out, in[:i+1]...)
+				in = in[i+1:]
+			}
+		}
+	}
+	return string(out)
 }
 
 // escapeRelativeLink prepares a relative link for url.Parse so that the resolved URL keeps the link as it is
@@ -187,7 +240,11 @@ func displayString(u *url.URL) string {
 				b.WriteString(u.User.String())
 				b.WriteByte('@')
 			}
-			b.WriteString(strings.ToLower(u.Hostname()))
+			if host := strings.ToLower(u.Hostname()); strings.IndexByte(host, ':') >= 0 {
+				b.WriteString("[" + host + "]") // IPv6
+			} else {
+				b.WriteString(host)
+			}
 			if port := u.Port(); port != "" && port != defaultPorts[strings.ToLower(u.Scheme)] {
 				b.WriteByte(':')
 				b.WriteString(port)
@@ -205,7 +262,11 @@ func displayString(u *url.URL) string {
 	}
 	if u.Fragment != "" {
 		b.WriteByte('#')
-		b.WriteString(unescapeForDisplay(u.EscapedFragment()))
+		fragment := u.RawFragment // as written: a second '#' stays a '#', as in System.Uri
+		if fragment == "" {
+			fragment = u.EscapedFragment()
+		}
+		b.WriteString(unescapeForDisplay(fragment))
 	}
 	return b.String()
 }
@@ -247,7 +308,16 @@ func unescapeForDisplay(s string) string {
 			j += 3
 		}
 		if utf8.Valid(run) {
-			b.Write(run)
+			// U+FFFD stays escaped, as System.Uri keeps it (and escapes one written as is)
+			for k := 0; k < len(run); {
+				r, size := utf8.DecodeRune(run[k:])
+				if r == utf8.RuneError {
+					b.WriteString(s[i+3*k : i+3*(k+size)])
+				} else {
+					b.Write(run[k : k+size])
+				}
+				k += size
+			}
 		} else {
 			b.WriteString(s[i:j])
 		}
