@@ -1222,9 +1222,7 @@ func (c *mdConverter) writePre(index int, n *Node) {
 	code := c.collectText(int(n.innerStart), int(n.innerEnd)+1, true, raw)
 
 	// a line break right after <pre> is not part of its text
-	if strings.HasPrefix(code, "\n") {
-		code = code[1:]
-	}
+	code = strings.TrimPrefix(code, "\n")
 	code = strings.TrimRightFunc(code, unicode.IsSpace)
 	if code == "" {
 		return
