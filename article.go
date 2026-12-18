@@ -135,6 +135,8 @@ const (
 	attrModalDialog
 	attrHasClass // the element has a class attribute (with or without a value)
 	attrHasID
+	attrUnlikelyMatch // the class and id match the unlikely pattern and not the maybe-candidate one
+	attrBylineMatch   // the class and id match the byline pattern
 )
 
 const (
@@ -158,6 +160,7 @@ type articleExtractor struct {
 	// read once from the attributes
 	class, id  []string
 	attributes []uint16
+	weights    []int8 // the points of the class and the id (when classes are weighed)
 	tableHints []byte
 	ancestors  []byte
 
@@ -176,6 +179,7 @@ func newArticleExtractor(d *Document) *articleExtractor {
 		class:      make([]string, n),
 		id:         make([]string, n),
 		attributes: make([]uint16, n),
+		weights:    make([]int8, n),
 		tableHints: make([]byte, n),
 		ancestors:  make([]byte, n),
 	}
@@ -522,6 +526,9 @@ func (e *articleExtractor) readAttributes() {
 			flags |= attrModalDialog
 		}
 		e.attributes[i] = flags
+		if flags&(attrHasClass|attrHasID) != 0 {
+			e.readClassAndID(i)
+		}
 	}
 }
 
@@ -542,24 +549,32 @@ func (e *articleExtractor) classWeight(i, flags int) int {
 	if flags&flagWeightClasses == 0 {
 		return 0
 	}
+	return int(e.weights[i])
+}
+
+// readClassAndID matches the class and the id with Readability's patterns once, for every attempt.
+func (e *articleExtractor) readClassAndID(i int) {
 	weight := 0
-	if c := e.class[i]; c != "" {
-		if negativePattern.MatchString(c) {
+	for _, s := range [2]string{e.class[i], e.id[i]} {
+		if s == "" {
+			continue
+		}
+		if matchNegative(s) {
 			weight -= 25
 		}
-		if positivePattern.MatchString(c) {
+		if positivePattern.MatchString(s) {
 			weight += 25
 		}
 	}
-	if id := e.id[i]; id != "" {
-		if negativePattern.MatchString(id) {
-			weight -= 25
-		}
-		if positivePattern.MatchString(id) {
-			weight += 25
-		}
+	e.weights[i] = int8(weight)
+
+	match := foldForLiterals(e.matchString(i))
+	if unlikelyPattern.matchFolded(match) && !maybeCandidatePattern.matchFolded(match) {
+		e.attributes[i] |= attrUnlikelyMatch
 	}
-	return weight
+	if bylinePattern.matchFolded(match) {
+		e.attributes[i] |= attrBylineMatch
+	}
 }
 
 // ----- what is left out -----
@@ -609,7 +624,7 @@ func (e *articleExtractor) exclude(flags int, title string) []bool {
 		}
 
 		if lookForByline && e.isShortElement(n) &&
-			(e.has(i, attrAuthorMark) || e.hasClassOrIDFlag(i) && bylinePattern.MatchString(e.matchString(i))) {
+			(e.has(i, attrAuthorMark) || e.has(i, attrBylineMatch)) {
 			// Readability measures textContent with its whitespace, only trimmed: a block laid out over many
 			// indented lines is no byline
 			text := ""
@@ -647,12 +662,9 @@ func (e *articleExtractor) exclude(flags int, title string) []bool {
 				excluded[i] = true
 				continue
 			}
-			if key != int(TagA) && e.ancestors[i]&(inTable|inCode) == 0 && e.hasClassOrIDFlag(i) {
-				match := e.matchString(i)
-				if unlikelyPattern.MatchString(match) && !maybeCandidatePattern.MatchString(match) {
-					excluded[i] = true
-					continue
-				}
+			if key != int(TagA) && e.ancestors[i]&(inTable|inCode) == 0 && e.has(i, attrUnlikelyMatch) {
+				excluded[i] = true
+				continue
 			}
 		}
 	}

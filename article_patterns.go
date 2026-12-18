@@ -68,12 +68,6 @@ func netPattern(pattern string) *regexp.Regexp {
 const netDot = `[^\n\x{10000}-\x{10FFFF}]`
 
 var (
-	unlikelyPattern       = netPattern(`-ad-|ai2html|banner|breadcrumbs|combx|comment|community|cover-wrap|disqus|extra|footer|gdpr|header|legends|menu|related|remark|replies|rss|shoutbox|sidebar|skyscraper|social|sponsor|supplemental|ad-break|agegate|pagination|pager|popup|yom-remote`)
-	maybeCandidatePattern = netPattern(`and|article|body|column|content|main|mathjax|shadow`)
-	positivePattern       = netPattern(`article|body|content|entry|hentry|h-entry|main|page|pagination|post|text|blog|story`)
-	// .NET's '$' matches at the end and before a final '\n'
-	negativePattern     = netPattern(`-ad-|hidden|^hid\n?$| hid\n?$| hid |^hid |banner|combx|comment|com-|contact|footer|gdpr|masthead|media|meta|outbrain|promo|related|scroll|share|shoutbox|sidebar|skyscraper|sponsor|shopping|tags|widget`)
-	bylinePattern       = netPattern(`byline|author|dateline|writtenby|p-author`)
 	hiddenStyle         = netPattern(`display\s*:\s*none|visibility\s*:\s*hidden`)
 	videosPattern       = netPattern(`\/\/(www\.)?((dailymotion|youtube|youtube-nocookie|player\.vimeo|v\.qq|bilibili|live` + netDot + `bilibili)\.com|(archive|upload\.wikimedia)\.org|player\.twitch\.tv)`)
 	adWordsPattern      = netPattern(`^(ad(vertising|vertisement)?|pub(licité)?|werb(ung)?|广告|Реклама|Anuncio)\n?$`)
@@ -88,6 +82,89 @@ var (
 	separatorCharsPattern      = regexp.MustCompile(`[\|\-–—\\\/>»]+`)
 	netSpacesPattern           = regexp.MustCompile(netSpaceClass + `+`)
 )
+
+// The class and id patterns are alternations of ASCII words: matched as .NET matches them case-insensitively (an
+// ASCII letter, or the Kelvin sign for 'k'; not 'ſ' for 's'), without the regexp engine, which took half the time.
+var (
+	unlikelyPattern = literalPattern("-ad-", "ai2html", "banner", "breadcrumbs", "combx", "comment", "community",
+		"cover-wrap", "disqus", "extra", "footer", "gdpr", "header", "legends", "menu", "related", "remark", "replies",
+		"rss", "shoutbox", "sidebar", "skyscraper", "social", "sponsor", "supplemental", "ad-break", "agegate",
+		"pagination", "pager", "popup", "yom-remote")
+	maybeCandidatePattern = literalPattern("and", "article", "body", "column", "content", "main", "mathjax", "shadow")
+	positivePattern       = literalPattern("article", "body", "content", "entry", "hentry", "h-entry", "main", "page",
+		"pagination", "post", "text", "blog", "story")
+	// and ^hid$| hid$| hid |^hid , see matchNegative
+	negativePattern = literalPattern("-ad-", "hidden", "banner", "combx", "comment", "com-", "contact", "footer", "gdpr",
+		"masthead", "media", "meta", "outbrain", "promo", "related", "scroll", "share", "shoutbox", "sidebar",
+		"skyscraper", "sponsor", "shopping", "tags", "widget")
+	bylinePattern = literalPattern("byline", "author", "dateline", "writtenby", "p-author")
+)
+
+// literalWords is a set of ASCII words, found in one pass: the words by their first byte.
+type literalWords struct {
+	byFirst [256][]string
+}
+
+func literalPattern(words ...string) *literalWords {
+	w := &literalWords{}
+	for _, word := range words {
+		w.byFirst[word[0]] = append(w.byFirst[word[0]], word)
+	}
+	return w
+}
+
+// foldForLiterals: the ASCII letters of s in lower case and the Kelvin sign as 'k'; nothing else changes.
+func foldForLiterals(s string) string {
+	plain := true
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c >= 'A' && c <= 'Z' || c == 0xE2 {
+			plain = false
+			break
+		}
+	}
+	if plain {
+		return s
+	}
+	b := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'A' && c <= 'Z':
+			c += 'a' - 'A'
+		case c == 0xE2 && i+2 < len(s) && s[i+1] == 0x84 && s[i+2] == 0xAA: // U+212A
+			b = append(b, 'k')
+			i += 2
+			continue
+		}
+		b = append(b, c)
+	}
+	return string(b)
+}
+
+// MatchString reports whether s holds one of the words.
+func (w *literalWords) MatchString(s string) bool { return w.matchFolded(foldForLiterals(s)) }
+
+func (w *literalWords) matchFolded(folded string) bool {
+	for i := 0; i < len(folded); i++ {
+		for _, word := range w.byFirst[folded[i]] {
+			if strings.HasPrefix(folded[i:], word) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// matchNegative is Readability's negative pattern on a class or an id, with its "hid" anchors ('$' of .NET: at the
+// end or before a final '\n').
+func matchNegative(s string) bool {
+	f := foldForLiterals(s)
+	if negativePattern.matchFolded(f) || strings.Contains(f, " hid ") || strings.HasPrefix(f, "hid ") {
+		return true
+	}
+	f = strings.TrimSuffix(f, "\n")
+	return f == "hid" || strings.HasSuffix(f, " hid")
+}
 
 // netIsSpace is char.IsWhiteSpace for a char of the BMP.
 func netIsSpace(r rune) bool { return unicode.IsSpace(r) }
