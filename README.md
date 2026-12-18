@@ -274,6 +274,17 @@ library of Go. Medians of 5 runs.
 | books, 51 KB | 262 μs | 3,665 μs | 14.0x | 41.9 KB | 1.13 MB | 29 | 16,774 |
 | books x10, 510 KB | 2.52 ms | 32.4 ms | 12.9x | 459 KB | 11.6 MB | 130 | 166,782 |
 
+Sanitize (`bench/sanitize_bench_test.go`): parse and sanitize a page, against
+[bluemonday](https://github.com/microcosm-cc/bluemonday) v1.0.27 with `UGCPolicy()`, the most used HTML sanitizer of
+Go. Medians of 5 runs.
+
+| Page | fasthtmlparser | bluemonday | Ratio | Memory fasthtmlparser | bluemonday | Allocs fasthtmlparser | bluemonday |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| quotes, 11 KB | 117 μs | 492 μs | 4.2x | 30.6 KB | 128 KB | 32 | 4,009 |
+| laptops, 38 KB | 293 μs | 1,376 μs | 4.7x | 83.5 KB | 338 KB | 7 | 11,126 |
+| books, 51 KB | 371 μs | 1,554 μs | 4.2x | 137 KB | 475 KB | 19 | 11,686 |
+| books x10, 510 KB | 3.54 ms | 16.3 ms | 4.6x | 1.43 MB | 4.43 MB | 147 | 116,678 |
+
 The XPath engine builds node-sets per step; that is where its allocations come from, and the first thing to optimize.
 
 ## Layout
