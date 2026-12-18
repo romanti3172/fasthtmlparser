@@ -26,6 +26,16 @@ Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with th
   Byte for byte the output of the .NET version: 3,746 strings on 613 pages (`conformance_markdown_test.go`), the unit
   and hardening tests of the .NET version, and the Markdown it saved for the test pages.
 - Benchmark of `Markdown()` against github.com/JohannesKaufmann/html-to-markdown v2 (`bench/markdown_bench_test.go`).
+- `Sanitize()`: an allowlist HTML sanitizer for untrusted HTML. `Document.Sanitize()`, `Node.Sanitize()`,
+  `SanitizeHTML(html)` and their `SanitizeWith` variants with `SanitizeOptions` (`NewSanitizeOptions()`: the allowed
+  tags, attributes, URL attributes, schemes and CSS properties, the tags removed with their content, data attributes,
+  data images, absolute URLs, a `rel` for every link). The result is written anew: kept tags in lower case with
+  quoted, escaped attributes, every element closed, text escaped; event handlers, `srcdoc`, `script`, `style`,
+  `template`, `svg`, `math` and the other raw-text and foreign tags are never written; URLs keep only allowed schemes,
+  found as a browser finds them; CSS only plain values. One pass, linear time on any markup, idempotent. Byte for byte
+  the output of the .NET version: 3,099 strings on 613 pages (`conformance_sanitize_test.go`), plus the unit, hardening
+  and random-markup tests of the .NET version (`sanitize_test.go`).
+- Benchmark of `Sanitize()` against github.com/microcosm-cc/bluemonday (UGCPolicy) (`bench/sanitize_bench_test.go`).
 
 ### Fixed
 
@@ -33,3 +43,5 @@ Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with th
   version does: net/url escaped the whole path anew when it had a space or a non-ASCII char (`/a b/c(d)` gave
   `c%28d%29`, `a%2Fb` gave `a/b`), and a link with a control char, a lone `%` or a `:` in its first segment
   (`java script:x`) was not resolved at all. `\` in the path becomes `/`, a lone `%` becomes `%25`.
+- The link `#` resolved to the page with the page's own fragment (`page#top`); it is now `page#`, as in .NET: the
+  fragment is always the link's, an empty one included (`a#` gives `.../a#`).

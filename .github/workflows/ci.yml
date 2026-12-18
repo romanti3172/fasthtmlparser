@@ -37,7 +37,7 @@ jobs:
         working-directory: bench
         run: |
           go vet ./...
-          go test -run SameRecords .
+          go test -run 'SameRecords|SameMarkdownContent|SameSanitizedContent' .
 
   lint:
     runs-on: ubuntu-latest
