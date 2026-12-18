@@ -336,6 +336,20 @@ Go. Medians of 5 runs.
 | books, 51 KB | 371 μs | 1,554 μs | 4.2x | 137 KB | 475 KB | 19 | 11,686 |
 | books x10, 510 KB | 3.54 ms | 16.3 ms | 4.6x | 1.43 MB | 4.43 MB | 147 | 116,678 |
 
+JSON-LD (`bench/jsonld_bench_test.go`): from the HTML string to the JSON of the page's `ld+json` blocks, against the
+usual Go way, goquery finding the blocks and encoding/json reading each into an `any` (no repairs, no items out of
+`"@graph"`: less work than `JSONLD()`); `TestSameJSONLDBlocks` checks that both read the same blocks. The real pages
+are not in the repository (`JSONLD_PAGES=<dir>` adds them). Medians of 5 runs.
+
+| Page | fasthtmlparser | goquery + encoding/json | Ratio | Memory fasthtmlparser | goquery + encoding/json | Allocs fasthtmlparser | goquery + encoding/json |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| books + a product block, 51 KB | 184 μs | 1,676 μs | 9.1x | 25.8 KB | 283 KB | 14 | 6,759 |
+| BBC News, 384 KB | 606 μs | 6,611 μs | 10.9x | 68 KB | 1,309 KB | 19 | 22,519 |
+| Nike product page, 816 KB | 881 μs | 10,897 μs | 12.4x | 212 KB | 2,470 KB | 228 | 40,652 |
+| New York Times, 945 KB | 412 μs | 11,608 μs | 28.2x | 71 KB | 3,586 KB | 119 | 17,022 |
+| Wikipedia, 1.0 MB | 3,244 μs | 41,854 μs | 12.9x | 413 KB | 5,601 KB | 33 | 139,747 |
+| The Guardian, 1.1 MB | 358 μs | 10,921 μs | 30.5x | 53 KB | 3,919 KB | 27 | 21,558 |
+
 The XPath engine builds node-sets per step; that is where its allocations come from, and the first thing to optimize.
 
 ## Layout
