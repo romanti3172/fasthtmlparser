@@ -570,6 +570,9 @@ func (it *StructuredItem) resolve(link string) string {
 // resolveAsDotNet is Uri.TryCreate(pageUri, link) as StructuredItem.resolve describes it, for a page with an
 // address: an absolute address (not a file) as it is, otherwise the address made from the page's.
 func resolveAsDotNet(link string, base *url.URL) string {
+	if link == "" {
+		return displayString(base) // the page itself, with its #fragment
+	}
 	original := link
 	if colon := schemeEnd(link); colon > 0 {
 		rest := link[colon+1:]

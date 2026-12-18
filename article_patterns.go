@@ -63,7 +63,8 @@ func netPattern(pattern string) *regexp.Regexp {
 	return regexp.MustCompile(b.String())
 }
 
-// netDot is .NET's '.': a UTF-16 char that is not '\n' (a char outside the BMP is two).
+// netDot is one .NET '.': a UTF-16 char that is not '\n' (a char outside the BMP is two, so one '.' does not
+// match it; '.*' does, as [^\n]*).
 const netDot = `[^\n\x{10000}-\x{10FFFF}]`
 
 var (
@@ -82,8 +83,8 @@ var (
 	// the title (no case)
 	separatorPattern           = regexp.MustCompile(` [\|\-–—\\\/>»] `)
 	hierarchicalPattern        = regexp.MustCompile(` [\\\/>»] `)
-	beforeLastSeparatorPattern = regexp.MustCompile(`(` + netDot + `*)[\|\-–—\\\/>»] ` + netDot + `*`)
-	afterFirstSeparatorPattern = regexp.MustCompile(`[^\|\-–—\\\/>»]*[\|\-–—\\\/>»](` + netDot + `*)`)
+	beforeLastSeparatorPattern = regexp.MustCompile(`([^\n]*)[\|\-–—\\\/>»] [^\n]*`)
+	afterFirstSeparatorPattern = regexp.MustCompile(`[^\|\-–—\\\/>»]*[\|\-–—\\\/>»]([^\n]*)`)
 	separatorCharsPattern      = regexp.MustCompile(`[\|\-–—\\\/>»]+`)
 	netSpacesPattern           = regexp.MustCompile(netSpaceClass + `+`)
 )
