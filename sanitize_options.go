@@ -214,6 +214,7 @@ type sanitizePolicy struct {
 	dataImages       bool
 	absoluteURLs     bool
 	linkRel          string // "" when the links keep their own rel
+	lazyImages       bool   // the article extractor: lazy images get their real address (sanitizer.lazySource)
 }
 
 // Never written, whatever the options say: a browser does not read their content as HTML (raw text, foreign

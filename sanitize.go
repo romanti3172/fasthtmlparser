@@ -125,7 +125,11 @@ func newSanitizer(doc *Document, policy *sanitizePolicy, capacity int) *sanitize
 }
 
 // write writes src[start..end]: first is the first tag that starts in it.
-func (w *sanitizer) write(first, start, end int) {
+func (w *sanitizer) write(first, start, end int) { w.writeParts(first, start, end, nil, nil) }
+
+// writeParts is write for the article extractor: the tags marked in excluded are left out with their content; a
+// kept tag with a key in renames (Tag + 1; 0: none) is written by that name.
+func (w *sanitizer) writeParts(first, start, end int, excluded []bool, renames []int16) {
 	nodes := w.nodes
 	count := len(nodes)
 	if end >= len(w.src) {
@@ -160,24 +164,31 @@ func (w *sanitizer) write(first, start, end int) {
 		key := int(node.key)
 		var skip bool
 		switch {
-		case !isElement(node):
+		case excluded != nil && excluded[i] || !isElement(node):
 			skip = true
 		case w.allows(node, key) && (w.openTables > 0 || !isTablePart(key)):
 			var name string
-			if key >= 0 {
+			nameKey := key
+			switch {
+			case renames != nil && renames[i] != 0:
+				name = tagNames[renames[i]-1]
+				if key >= 0 {
+					nameKey = int(renames[i] - 1)
+				}
+			case key >= 0:
 				name = tagNames[key]
-			} else {
+			default:
 				name = node.customName()
 			}
-			w.endImplied(key, baseFrames)
+			w.endImplied(nameKey, baseFrames)
 			w.openTag(name, key, node)
 
 			switch {
 			case key >= 0 && voidTags[key]:
 				skip = true // nothing is written inside a void element
 			case container:
-				w.push(int(node.end), int(node.innerEnd), name, key)
-				if key == int(TagTable) {
+				w.push(int(node.end), int(node.innerEnd), name, nameKey)
+				if nameKey == int(TagTable) {
 					w.openTables++
 				}
 			default:
@@ -410,6 +421,11 @@ func (w *sanitizer) openTag(name string, key int, node *Node) {
 	var written [32]string
 	writtenCount := 0
 
+	lazySource, lazy := "", false
+	if isImage && p.lazyImages {
+		lazySource, lazy = w.lazySource(node)
+	}
+
 	for {
 		nameStart, nameLen, valueStart, valueLen, ok := scanner.next()
 		if !ok {
@@ -442,6 +458,12 @@ func (w *sanitizer) openTag(name string, key int, node *Node) {
 			rawValue = w.src[valueStart : valueStart+valueLen]
 		}
 		switch {
+		case lazy && isImage && mdEqualFold(rawName, "src"):
+			var ok bool
+			if value, ok = w.checkURL(lazySource, true); !ok {
+				continue
+			}
+			hasValue = true
 		case strings.EqualFold(rawName, "style"):
 			if !hasValue {
 				continue
@@ -479,10 +501,62 @@ func (w *sanitizer) openTag(name string, key int, node *Node) {
 		w.writeAttribute(rawName, value, hasValue)
 	}
 
+	if lazy && !seen("src", written[:writtenCount]) {
+		if value, ok := w.checkURL(lazySource, true); ok {
+			w.writeAttribute("src", value, true)
+		}
+	}
+
 	if isLink && hasHref && p.linkRel != "" {
 		w.writeAttribute("rel", p.linkRel, true)
 	}
 	w.buf = append(w.buf, '>')
+}
+
+// lazySource returns the address of a lazy image (data-src, data-original, ...) when its src is missing or a
+// placeholder (a data: URL, a "blank" or "loading" picture); false when the image has its own.
+func (w *sanitizer) lazySource(node *Node) (string, bool) {
+	scanner := attributeScanner(node)
+	src, lazy := "", ""
+	hasSrc, hasLazy := false, false
+	for {
+		nameStart, nameLen, valueStart, valueLen, ok := scanner.next()
+		if !ok {
+			break
+		}
+		if valueStart < 0 || valueLen == 0 {
+			continue
+		}
+		name := w.src[nameStart : nameStart+nameLen]
+		value := w.src[valueStart : valueStart+valueLen]
+		switch {
+		case mdEqualFold(name, "src"):
+			if !hasSrc {
+				src, hasSrc = decodeHTML(value, true), true
+			}
+		case !hasLazy && (mdEqualFold(name, "data-src") || mdEqualFold(name, "data-original") ||
+			mdEqualFold(name, "data-lazy-src") || mdEqualFold(name, "data-lazy") || mdEqualFold(name, "data-url") ||
+			mdEqualFold(name, "data-hi-res-src")):
+			decoded := mdTrimSpace(decodeHTML(value, true))
+			if decoded != "" && !mdHasPrefixFold(decoded, "data:") {
+				lazy, hasLazy = decoded, true
+			}
+		}
+	}
+	if !hasLazy {
+		return "", false
+	}
+	s := mdTrimSpace(src)
+	if s == "" {
+		return lazy, true
+	}
+	placeholder := mdHasPrefixFold(s, "data:") || indexFold(s, "blank") >= 0 || indexFold(s, "placeholder") >= 0 ||
+		indexFold(s, "loading") >= 0 || indexFold(s, "lazy") >= 0 || indexFold(s, "spacer") >= 0 ||
+		indexFold(s, "pixel") >= 0
+	if placeholder {
+		return lazy, true
+	}
+	return "", false
 }
 
 func seen(name string, written []string) bool {
