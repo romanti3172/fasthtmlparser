@@ -66,16 +66,32 @@ func correctLink(raw, pageURL string, base *url.URL) string {
 	if base == nil || isAbsoluteLink(link) {
 		return link
 	}
+	if resolved, ok := resolveLink(link, base); ok {
+		return resolved
+	}
+	return link
+}
+
+// resolveLink makes a relative link (decoded) absolute against base, written as System.Uri writes it;
+// false when the link cannot be read as a URL.
+func resolveLink(link string, base *url.URL) (string, bool) {
 	escaped, controls := escapeRelativeLink(strings.TrimSpace(link))
 	ref, err := url.Parse(escaped)
 	if err != nil {
-		return link
+		return "", false
 	}
-	resolved := displayString(base.ResolveReference(ref))
+	// The fragment is always the link's (RFC 3986 5.2.2): net/url keeps the page's for a link without a path
+	// ("#", "") and drops an empty one; System.Uri writes "page#" for "#".
+	u := base.ResolveReference(ref)
+	u.Fragment, u.RawFragment = ref.Fragment, ref.RawFragment
+	resolved := displayString(u)
+	if ref.Fragment == "" && strings.HasSuffix(escaped, "#") {
+		resolved += "#"
+	}
 	if controls {
 		resolved = unescapeControls(resolved)
 	}
-	return resolved
+	return resolved, true
 }
 
 // escapeRelativeLink prepares a relative link for url.Parse so that the resolved URL keeps the link as it is

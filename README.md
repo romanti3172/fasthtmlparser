@@ -147,6 +147,52 @@ The conversion reads the tags as the parser recorded them, in one pass, and make
 the result. Its time grows linearly with the page on any markup (100,000 nested lists or quotes, unclosed tags, tables
 with huge `colspan` / `rowspan` are tested); lists and quotes are indented at most 64 chars deep.
 
+## Sanitizing HTML
+
+`Sanitize()` makes untrusted HTML safe to put in a page (comments, posts, e-mails, scraped content): an allowlist of
+tags, attributes, URL schemes and CSS properties. The output is the one of the .NET version, byte for byte.
+
+```go
+safe := fasthtmlparser.SanitizeHTML(`<p onclick="steal()">Hi <script>alert(1)</script><a href="javascript:x()">me</a></p>`)
+// <p>Hi <a>me</a></p>
+
+// with the page URL, relative links and images are made absolute
+doc := fasthtmlparser.ParseWithURL(page, "https://example.com/post/1")
+doc.Sanitize()                                                   // the whole page
+doc.Find(fasthtmlparser.By(fasthtmlparser.TagArticle)).Sanitize() // one tag with its content
+
+options := fasthtmlparser.NewSanitizeOptions() // the defaults, in sets to change
+options.LinkRel = "nofollow noopener"           // the rel of every kept link
+options.AllowedTags.Add("iframe")               // video embeds
+options.RemovedWithContent.Remove("iframe")
+options.AllowedAttributes.Add("allowfullscreen")
+options.AllowedAttributes.Remove("style")
+comment := fasthtmlparser.SanitizeHTMLWith(html, options)
+```
+
+- The result is written anew, never copied from the input: every kept tag by its lower-case name with its kept
+  attributes in double quotes, text and attribute values decoded and escaped, every opened element closed (where a
+  browser would close it). Comments, end tags without a start and broken markup give nothing. Sanitizing the result
+  again changes nothing.
+- A tag that is not allowed is left out and its text stays; `script`, `style`, form controls, frames, objects, media,
+  `title`, `svg` and `math` are left out with their content (`RemovedWithContent`).
+- Never written, whatever the options say: event handlers (`on*`), `srcdoc`, and `script`, `style`, `template`,
+  `noscript`, `noembed`, `noframes`, `xmp`, `plaintext`, `base`, `meta`, `link`, `frame`, `frameset`, `svg`, `math`.
+- URL attributes (`href`, `src`, `srcset` candidate by candidate, `cite`, ...) keep only the allowed schemes (`http`,
+  `https`, `mailto`, `tel`) or a relative URL; the scheme is found as a browser finds it (entities decoded, tabs and
+  line breaks dropped, leading controls trimmed), so `jav&#x09;ascript:` and ` &#14; javascript:` are caught.
+  `AllowDataImages` keeps `data:image/...` in `img src` (not SVG).
+- `style` keeps the allowed CSS properties with plain values: none with `url(`, `expression`, `image`, a backslash, a
+  comment or `<`.
+- `AllowDataAttributes` keeps `data-*`; `AbsoluteURLs` (default true) makes relative URLs absolute against the page URL.
+
+`SanitizeOptions` fields: `AllowedTags`, `AllowedAttributes`, `URLAttributes`, `AllowedSchemes`,
+`AllowedCSSProperties`, `RemovedWithContent` (each a `StringSet`, case-insensitive, with `Add`, `Remove`, `Contains`),
+`AllowDataAttributes`, `AllowDataImages`, `AbsoluteURLs`, `LinkRel`. Nil options are the defaults.
+
+One pass over the tags as the parser recorded them: the time grows linearly with the page on any markup (100,000 nested
+divs, unclosed paragraphs, list items and cells are tested).
+
 ## Same results as the .NET version
 
 The conformance tests compare the Go port with z3l.FastHtmlParser 1.4.1 (.NET) on 121 pages: the test fixtures,
@@ -173,6 +219,11 @@ cut off, and copies saved with CR LF and with a lone CR.
   fields with no submitter and with each control as the submitter) and the form of every tag, on the 121 pages above
   and on 492 pages made from the HTML of the .NET feature tests; compared with z3l.FastHtmlParser's current sources
   (`testdata/features`, which also holds the data of the features not ported yet).
+- `conformance_sanitize_test.go`: `Sanitize()` of every page with the default options and with the two option sets of
+  the conformance tool, `SanitizeHTML()` of its source without a page URL, and `Sanitize()` of up to six blocks of
+  each page: 3,099 strings on the 613 pages, byte for byte. `sanitize_test.go` holds the unit tests (the XSS vectors),
+  the hardening tests of the .NET version and a check of random broken markup: only allowed tags and attributes,
+  no script URL, and a second pass changes nothing.
 
 All pass, with one documented exception (`knownDifferences`): on the page nested 600 levels deep, where the .NET result
 depends on the order of an unstable sort.
@@ -232,6 +283,7 @@ The XPath engine builds node-sets per step; that is where its allocations come f
 - `document.go`: `Document`, `Node`, `Query`, search and navigation; `links.go`: href / src, mailto:, tel:
 - `forms.go`: `Form`, `Forms`, the fields a form submits
 - `markdown.go`, `markdown_output.go`, `markdown_tables.go`: HTML to Markdown (port of `Core/Markdown`)
+- `sanitize.go`, `sanitize_options.go`: the HTML sanitizer and its options (port of `Core/Sanitizer`, `SanitizeOptions.cs`)
 - `css.go`: CSS selectors; `xpath.go`, `xpath_compile.go`: XPath 1.0
 - `shortcuts.go`, `shortcuts_gen.go`: the one-call shortcuts, generated by `go generate` (`internal/genshortcuts`)
 - `names_gen.go`, `attributes_gen.go`, `entities_gen.go`: generated from the C# sources by

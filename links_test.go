@@ -26,6 +26,11 @@ func TestHrefKeepsTheLinkAsWritten(t *testing.T) {
 		{"jav\nascript:alert(1)", "https://example.com/catalog/jav\nascript:alert(1)"},
 		{"\x0e javascript:alert(1)", "https://example.com/catalog/\x0e javascript:alert(1)"},
 		{"/a\x01b(c) d", "https://example.com/a\x01b(c) d"},
+		// the fragment is the link's, an empty one included (net/url keeps the page's for "#")
+		{"#", "https://example.com/catalog/page-1.html?sort=asc#"},
+		{"?q=1#", "https://example.com/catalog/page-1.html?q=1#"},
+		{"a#", "https://example.com/catalog/a#"},
+		{"#x", "https://example.com/catalog/page-1.html?sort=asc#x"},
 	} {
 		if got := correctLink(c[0], page, absoluteURL(page)); got != c[1] {
 			t.Errorf("%q: got %q, want %q", c[0], got, c[1])
