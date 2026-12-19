@@ -325,8 +325,7 @@ where the .NET version returns null. Links resolved against the page are written
 (host in lower case, no default port, readable escapes); absolute links are returned as written, as in .NET. JSON-LD: a
 lone surrogate written as an escape (`"\ud800"`) is read as U+FFFD, where `JsonLd()` of the .NET version throws
 `InvalidOperationException`; an IPv4 address in short form (`//1.2.3/`) is not expanded as `System.Uri` does
-(`1.2.0.3`). `GetDecimal` returns the text of the number, since Go has no decimal type. `Article.Length()` counts the text with
-`"\n"` line breaks: the .NET data, made on Windows, counts `"\r\n"` (the conformance test adds one per line).
+(`1.2.0.3`). `GetDecimal` returns the text of the number, since Go has no decimal type.
 
 The expected output in `testdata/conformance/expected` is produced by `tools/conformance`: a small .NET program that
 references the z3l.FastHtmlParser package; `make_inputs.py` and `make_queries.py` build the pages and the queries,
