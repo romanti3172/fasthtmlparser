@@ -65,11 +65,8 @@ func compareArticle(doc *Document, want articleData) string {
 	field("image", got.Image, w.Image)
 	field("language", got.Language, w.Language)
 	field("content", got.Content, &w.Content)
-	text := got.TextContent()
-	field("textContent", text, &w.TextContent)
-	// The .NET data is made on Windows, where TextContent breaks lines with "\r\n" (Environment.NewLine) and Length
-	// counts both chars; Go's TextContent breaks them with "\n".
-	if length := got.Length() + strings.Count(text, "\n"); length != w.Length {
+	field("textContent", got.TextContent(), &w.TextContent)
+	if length := got.Length(); length != w.Length {
 		problems = append(problems, fmt.Sprintf("length: go %d, .net %d", length, w.Length))
 	}
 	return strings.Join(problems, "\n")
