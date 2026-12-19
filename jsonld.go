@@ -561,9 +561,17 @@ func (it *StructuredItem) objectURL(v *JSONValue) (string, bool) {
 // "https:a"), which is relative to the page; "c:\x" and "\\host\x" are files, "c:x" is kept; a backslash is a '/'
 // of the path, but "\/host" is a host; "//host" with a char no host has is kept as it is.
 func (it *StructuredItem) resolve(link string) string {
-	base := it.owner.base
-	if base == nil {
+	if it.owner.base == nil {
 		return link
+	}
+	return resolveAsDotNet(link, it.owner.base)
+}
+
+// resolveAsDotNet is Uri.TryCreate(pageUri, link) as StructuredItem.resolve describes it, for a page with an
+// address: an absolute address (not a file) as it is, otherwise the address made from the page's.
+func resolveAsDotNet(link string, base *url.URL) string {
+	if link == "" {
+		return displayString(base) // the page itself, with its #fragment
 	}
 	original := link
 	if colon := schemeEnd(link); colon > 0 {

@@ -8,7 +8,8 @@ Go port of [z3l.FastHtmlParser](https://github.com/romanti3172/z3l.FastHtmlParse
 HTML / XML parser for scraping. Ported so far: the parser, attributes (`Attributes()` too), HTML5 entities, visible text
 and text with line breaks, `Find` / `FindAll`, navigation, links, **XPath 1.0**, **CSS selectors**, the one-call shortcuts
 **forms** (`Form()`, `Forms()`, the fields a browser submits), **HTML to Markdown** (`Markdown()`), the **HTML
-sanitizer** (`Sanitize()`) and **structured data** (`JSONLD()`). `Article()` of the .NET version is not ported yet.
+sanitizer** (`Sanitize()`), **structured data** (`JSONLD()`) and **article extraction**
+(`Article()`, `IsProbablyReadable()`, by the method of Mozilla's Readability).
 Parsing from a pooled `char[]` buffer and `Dispose` of the .NET version have no Go counterpart, and need none:
 `Parse` works on the string it is given without copying it, and every value it returns (`Text`, `Attr`, `Body`, ...)
 is a substring of it, so a buffer must not be reused while they are in use; the garbage collector frees the rest.
@@ -234,6 +235,40 @@ for _, crumb := range data.Find("BreadcrumbList").GetItems("itemListElement") { 
 - The items have the form of JSON-LD whatever the source (`SourceJSONLD`): microdata and Open Graph will come as calls
   of their own.
 
+## Article extraction
+
+`Article()` finds the main content of a page by the method of Mozilla's Readability (the reader view of Firefox):
+the article without the menus, sidebars, comments, ads and footers around it, with its title and metadata.
+
+```go
+doc := fasthtmlparser.ParseWithURL(html, "https://example.com/news/2026/11/foxes")
+
+if doc.IsProbablyReadable() { // the quick test passes over lists and search pages
+	if article := doc.Article(); article != nil {
+		fmt.Println(article.Title, "by", article.Byline, article.PublishedTime)
+		markdown := article.Markdown() // for a language model
+		clean := article.Content       // clean HTML, safe to show
+		_, _ = markdown, clean
+	}
+}
+// or fasthtmlparser.ReadArticle(html, url) and fasthtmlparser.IsProbablyReadableHTML(html)
+```
+
+- `Title`, `Byline`, `Excerpt`, `SiteName`, `PublishedTime`, `Image` from JSON-LD (the first item of an article type;
+  `{"@id"}` references are not followed: og:site_name and og:image are then what the site meant), Open Graph, Twitter
+  and Dublin Core metadata, or from the page itself (`<title>` without the site name, a byline, the first paragraph);
+  `Language` from `<html lang>`. A field the page does not give is `""`. `Image` is only an http(s) address.
+- `Content` is the article as clean HTML, written by the sanitizer: paragraphs, headings, lists, tables of data, links,
+  images (lazy ones from `data-src`) and code, absolute with the page URL. `Markdown()` and `TextContent()` are made
+  from it; `Length()` is the length of `TextContent()` in UTF-16 code units, as .NET and JavaScript count it.
+- The page is not changed: what Readability removes is marked in the tag list, the text of every element is counted
+  in one pass, and the article is written by the sanitizer. Linear time on hostile markup (100,000 nested divs,
+  headings or bylines, unclosed paragraphs and cells: under a second each).
+- `IsProbablyReadableWith(minContentLength, minScore)` sets the thresholds of the quick test (140 chars, 20).
+- Byte for byte the article of the .NET version, every field, on the 613 conformance pages and the 130 test pages of
+  Mozilla Readability. On those, the text of the article matches the one Readability.js gives at 0.990 (mean F1 by
+  words; go-shiori/go-readability, a port of Readability.js on x/net/html: 0.993).
+
 ## Same results as the .NET version
 
 The conformance tests compare the Go port with z3l.FastHtmlParser 1.4.1 (.NET) on 121 pages: the test fixtures,
@@ -273,6 +308,14 @@ cut off, and copies saved with CR LF and with a lone CR.
   170,000 random numbers and nine real pages (BBC, Guardian, Nike, New York Times, Wikipedia...): no difference but
   two that are documented below.
 
+- `conformance_article_test.go`: `IsProbablyReadable()` and every field of `Article()` (title, byline, excerpt, site
+  name, published time, image, language, content, text, length) on the 613 pages, and on the 130 test pages of Mozilla
+  Readability (`testdata/features/expected-articles`; the pages are not in this repository: clone
+  github.com/mozilla/readability and set `FHP_READABILITY_PAGES` to its `test/test-pages`, as CI does), all identical.
+  `article_test.go` holds the unit and hardening tests of the .NET version. Beyond these, 10,500 random pages (Mozilla
+  and conformance pages cut, spliced and sprinkled with bylines, hidden parts, sidebars, lazy images; metadata with
+  Unicode spaces, `ſ`, the Kelvin sign, separators, odd image addresses) gave the same article as .NET 10.
+
 All pass, with one documented exception (`knownDifferences`): on the page nested 600 levels deep, where the .NET result
 depends on the order of an unstable sort.
 
@@ -282,7 +325,8 @@ where the .NET version returns null. Links resolved against the page are written
 (host in lower case, no default port, readable escapes); absolute links are returned as written, as in .NET. JSON-LD: a
 lone surrogate written as an escape (`"\ud800"`) is read as U+FFFD, where `JsonLd()` of the .NET version throws
 `InvalidOperationException`; an IPv4 address in short form (`//1.2.3/`) is not expanded as `System.Uri` does
-(`1.2.0.3`). `GetDecimal` returns the text of the number, since Go has no decimal type.
+(`1.2.0.3`). `GetDecimal` returns the text of the number, since Go has no decimal type. `Article.Length()` counts the text with
+`"\n"` line breaks: the .NET data, made on Windows, counts `"\r\n"` (the conformance test adds one per line).
 
 The expected output in `testdata/conformance/expected` is produced by `tools/conformance`: a small .NET program that
 references the z3l.FastHtmlParser package; `make_inputs.py` and `make_queries.py` build the pages and the queries,
@@ -350,6 +394,22 @@ are not in the repository (`JSONLD_PAGES=<dir>` adds them). Medians of 5 runs.
 | Wikipedia, 1.0 MB | 3,244 μs | 41,854 μs | 12.9x | 413 KB | 5,601 KB | 33 | 139,747 |
 | The Guardian, 1.1 MB | 358 μs | 10,921 μs | 30.5x | 53 KB | 3,919 KB | 27 | 21,558 |
 
+Article (`bench/article_bench_test.go`): from the HTML string to the title and the text of the article, against
+go-shiori/go-readability (Readability.js on x/net/html), on the test pages of Mozilla Readability used by the .NET
+benchmarks (`FHP_READABILITY_PAGES=<dir>`) and two pages of the repository. Medians of 5 runs.
+
+| Page | fasthtmlparser | go-readability | Ratio | Memory fasthtmlparser | go-readability | Allocs fasthtmlparser | go-readability |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| laptops, 38 KB | 496 μs | 10,311 μs | 20.8x | 125 KB | 5,589 KB | 221 | 40,205 |
+| books, 51 KB | 1,885 μs | 20,175 μs | 10.7x | 685 KB | 18,896 KB | 1,868 | 50,738 |
+| Ars Technica, 56 KB | 552 μs | 4,713 μs | 8.5x | 156 KB | 2,732 KB | 110 | 12,122 |
+| Medium, 120 KB | 1,438 μs | 16,591 μs | 11.5x | 358 KB | 20,294 KB | 685 | 18,693 |
+| Wikipedia, 244 KB | 5,045 μs | 24,384 μs | 4.8x | 1,755 KB | 14,765 KB | 4,877 | 83,758 |
+| New York Times, 309 KB | 2,613 μs | 15,795 μs | 6.0x | 642 KB | 8,361 KB | 2,362 | 61,194 |
+| The Guardian, 1.1 MB | 1,847 μs | 28,739 μs | 15.6x | 438 KB | 14,988 KB | 468 | 36,443 |
+
+Text quality on the 130 pages (`TestArticleQuality`, mean word F1 against Readability.js): 0.990 and 0.993.
+
 The XPath engine builds node-sets per step; that is where its allocations come from, and the first thing to optimize.
 
 ## Layout
@@ -358,6 +418,8 @@ The XPath engine builds node-sets per step; that is where its allocations come f
 - `attr.go`, `decode.go`, `text.go`, `textlines.go`: attributes, character references, visible text, text with line breaks
 - `document.go`: `Document`, `Node`, `Query`, search and navigation; `links.go`: href / src, mailto:, tel:
 - `forms.go`: `Form`, `Forms`, the fields a form submits
+- `article.go`, `article_metadata.go`, `article_patterns.go`: `Article`, `IsProbablyReadable` (port of
+  `Core/Readability/ArticleExtractor*.cs`) and Readability's patterns as .NET reads them
 - `markdown.go`, `markdown_output.go`, `markdown_tables.go`: HTML to Markdown (port of `Core/Markdown`)
 - `sanitize.go`, `sanitize_options.go`: the HTML sanitizer and its options (port of `Core/Sanitizer`, `SanitizeOptions.cs`)
 - `jsonld.go`, `jsonld_reader.go`, `jsonld_decimal.go`: structured data (port of `StructuredData.cs`, `StructuredItem.cs`,

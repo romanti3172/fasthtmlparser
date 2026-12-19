@@ -46,6 +46,17 @@ Bringing the port up to z3l.FastHtmlParser 1.9 (to be released as 1.10.0 with th
   System.Text.Json accepts with the options of the .NET version. Identical to the .NET version on the conformance data
   (`conformance_jsonld_test.go`: every getter of every property), plus the unit and hardening tests of the .NET version.
 - Benchmark of `JSONLD()` against goquery + encoding/json (`bench/jsonld_bench_test.go`).
+- Article extraction by the method of Mozilla's Readability: `Document.Article()` and `ReadArticle(html, pageURL)`
+  give an `Article` (`Title`, `Byline`, `Excerpt`, `SiteName`, `PublishedTime`, `Image`, `Language`, `Content` as
+  clean HTML written by the sanitizer, `TextContent()`, `Markdown()`, `Length()` in UTF-16 code units);
+  `Document.IsProbablyReadable()`, `IsProbablyReadableWith(minContentLength, minScore)` and
+  `IsProbablyReadableHTML(html)` are the quick test. Metadata from JSON-LD (no `{"@id"}` references followed), Open
+  Graph, Twitter and Dublin Core. The page is not changed (what Readability removes is marked in the tag list), linear
+  time on hostile markup. Byte for byte the result of the .NET version on the 613 conformance pages and the 130 test
+  pages of Mozilla Readability (`conformance_article_test.go`; CI clones those pages at a pinned commit), plus the unit
+  and hardening tests of the .NET version (`article_test.go`) and 10,500 random pages compared with .NET 10.
+- Benchmark of `Article()` against github.com/go-shiori/go-readability (`bench/article_bench_test.go`), with the text
+  quality of both against Readability.js.
 
 ### Fixed
 
