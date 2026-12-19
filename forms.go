@@ -30,18 +30,36 @@ func (fs Fields) Values() url.Values {
 }
 
 // Encode returns the fields as an application/x-www-form-urlencoded body ("a=1&b=x+y"), in their order
-// (url.Values.Encode sorts them by name).
+// (url.Values.Encode sorts them by name), encoded as a browser does (WHATWG): ASCII letters, digits and "*-._"
+// stay, a space is '+', every other byte is %XX. url.QueryEscape differs only in keeping '~' and escaping '*'.
 func (fs Fields) Encode() string {
 	var b strings.Builder
 	for i, f := range fs {
 		if i > 0 {
 			b.WriteByte('&')
 		}
-		b.WriteString(url.QueryEscape(f.Name))
+		formEscape(&b, f.Name)
 		b.WriteByte('=')
-		b.WriteString(url.QueryEscape(f.Value))
+		formEscape(&b, f.Value)
 	}
 	return b.String()
+}
+
+func formEscape(b *strings.Builder, s string) {
+	const hex = "0123456789ABCDEF"
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9', c == '*', c == '-', c == '.', c == '_':
+			b.WriteByte(c)
+		case c == ' ':
+			b.WriteByte('+')
+		default:
+			b.WriteByte('%')
+			b.WriteByte(hex[c>>4])
+			b.WriteByte(hex[c&15])
+		}
+	}
 }
 
 // Form returns the form of a tag: the tag itself when it is a <form>; for a control with form="id" the form

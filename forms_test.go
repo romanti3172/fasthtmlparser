@@ -243,3 +243,10 @@ func TestFieldsLoginPage(t *testing.T) {
 		t.Errorf("%q", fields)
 	}
 }
+
+func TestFieldsEncode_AsABrowser(t *testing.T) {
+	fields := Fields{{Name: "q a*", Value: "x~y-z._ é&=+/"}}
+	if got, want := fields.Encode(), "q+a*=x%7Ey-z._+%C3%A9%26%3D%2B%2F"; got != want {
+		t.Errorf("Encode %q, want %q", got, want)
+	}
+}
