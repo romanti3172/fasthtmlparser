@@ -2,23 +2,53 @@
 
 [![CI](https://github.com/romanti3172/fasthtmlparser/actions/workflows/ci.yml/badge.svg)](https://github.com/romanti3172/fasthtmlparser/actions/workflows/ci.yml)
 
-**Website:** [fasthtmlparser.com](https://fasthtmlparser.com): try the parser on any page, documentation and every language.
+Go port of [z3l.FastHtmlParser](https://github.com/romanti3172/z3l.FastHtmlParser): a fast, low-allocation HTML / XML
+parser for scraping. `Parse` works on the string it is given without copying it, and the values it returns are substrings of
+it, so a buffer must not be reused while they are in use.
 
-Go port of [z3l.FastHtmlParser](https://github.com/romanti3172/z3l.FastHtmlParser): a fast, low-allocation
-HTML / XML parser for scraping. Ported so far: the parser, attributes (`Attributes()` too), HTML5 entities, visible text
-and text with line breaks, `Find` / `FindAll`, navigation, links, **XPath 1.0**, **CSS selectors**, the one-call shortcuts
-**forms** (`Form()`, `Forms()`, the fields a browser submits), **HTML to Markdown** (`Markdown()`), the **HTML
-sanitizer** (`Sanitize()`), **structured data** (`JSONLD()`) and **article extraction**
-(`Article()`, `IsProbablyReadable()`, by the method of Mozilla's Readability).
-Parsing from a pooled `char[]` buffer and `Dispose` of the .NET version have no Go counterpart, and need none:
-`Parse` works on the string it is given without copying it, and every value it returns (`Text`, `Attr`, `Body`, ...)
-is a substring of it, so a buffer must not be reused while they are in use; the garbage collector frees the rest.
+**[fasthtmlparser.com](https://fasthtmlparser.com)** · [Documentation](https://fasthtmlparser.com/docs) · [Benchmarks](#benchmarks) · [License](#license)
+
+## Features
+
+- **CSS selectors and XPath 1.0**: `doc.CSS(...)`, `doc.XPath(...)`, compiled and cached.
+- **Text as a reader sees it**, attributes decoded, links made absolute.
+- **Forms** as a browser submits them: `form.Fields(nil)`.
+- **HTML to Markdown** with tables, lists and code blocks: `doc.Markdown()`.
+- **Article extraction** by the method of Mozilla's Readability: `doc.Article()`.
+- **HTML sanitizer** for untrusted markup: `doc.Sanitize()`.
+- **JSON-LD**: the schema.org products, prices and articles of a page: `doc.JSONLD()`.
+- **The same results** as the .NET original and the ports to [other languages](https://fasthtmlparser.com/#languages), checked on the same test pages.
+
+## Install
 
 ```
 go get github.com/romanti3172/fasthtmlparser
 ```
 
 Go 1.23 or later, no dependencies.
+
+## Quick start
+
+```go
+html := `<article class="book"><h3><a href="b/1">A Light in the Attic</a></h3><p class="price">£51.77</p></article>`
+doc := fasthtmlparser.ParseWithURL(html, "https://example.com/")
+
+for _, book := range doc.CSS("article.book") {
+	link := book.CSSFirst("h3 a")
+	fmt.Println(link.Text(), link.Href(), book.CSSFirst("p.price").Text())
+}
+fmt.Println(doc.Markdown())
+```
+
+## Documentation
+
+- [Documentation](https://fasthtmlparser.com/docs) and [guides](https://fasthtmlparser.com/guides): HTML to Markdown, article
+  extraction, JSON-LD.
+- Try it without installing: [the tag tree, CSS and XPath of any page](https://fasthtmlparser.com/#try), [a page as Markdown for RAG](https://fasthtmlparser.com/html-to-markdown-for-rag).
+- Below: [the API in one page](#the-api-in-one-page), [forms](#forms), [HTML to Markdown](#html-to-markdown), [sanitizing HTML](#sanitizing-html), [structured data (JSON-LD)](#structured-data-json-ld), [article extraction](#article-extraction),
+  [benchmarks](#benchmarks).
+
+## The API in one page
 
 ```go
 import "github.com/romanti3172/fasthtmlparser"
@@ -444,10 +474,11 @@ The same parser is available for:
 
 ## License
 
-Same terms as [z3l.FastHtmlParser](https://github.com/romanti3172/z3l.FastHtmlParser): the
-[PolyForm Small Business License 1.0.0](https://polyformproject.org/licenses/small-business/1.0.0)
-(SPDX `PolyForm-Small-Business-1.0.0`), free for individuals and for companies with fewer than 100 people and
-under about USD 1 million revenue, including commercial use; see [LICENSE.md](LICENSE.md).
-Larger companies need a one-time [commercial license](https://github.com/romanti3172/z3l.FastHtmlParser/blob/main/COMMERCIAL-LICENSE.md)
-(USD 1,000, all z3l libraries): [pricing](https://fasthtmlparser.com/#pricing).
-Source-available, not an OSI open-source license.
+**Source-available.** Free for individuals and for companies with fewer than 100 people and under about USD 1 million
+annual revenue, commercial use included. Larger organizations pay once: USD 1,000 for every z3l library, all versions
+([commercial license](https://github.com/romanti3172/z3l.FastHtmlParser/blob/main/COMMERCIAL-LICENSE.md),
+[pricing](https://fasthtmlparser.com/#pricing)).
+
+The free part is the [PolyForm Small Business License 1.0.0](https://polyformproject.org/licenses/small-business/1.0.0)
+(SPDX `PolyForm-Small-Business-1.0.0`) with additional permissions: see [LICENSE.md](LICENSE.md). It is not an
+OSI open-source license.
